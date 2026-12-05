@@ -29,6 +29,9 @@
         <file alias="nav-gear.svg">../src/icons/nav-gear.svg</file>
         <file alias="nav-wrench.svg">../src/icons/nav-wrench.svg</file>
         <file alias="nav-columns.svg">../src/icons/nav-columns.svg</file>
+        <file alias="circle-check.svg">../src/icons/circle-check.svg</file>
+        <file alias="exclamation-circle.svg">../src/icons/exclamation-circle.svg</file>
+        <file alias="info-circle.svg">../src/icons/info-circle.svg</file>
     </qresource>
     <qresource prefix="/i18n">
         <file alias="zh.json">../src/qml/i18n/zh.json</file>

@@ -321,6 +321,8 @@
   "update.desc": "Une nouvelle version est disponible. Voulez-vous télécharger et mettre à jour ?",
   "update.cancel": "Annuler",
   "update.download": "Télécharger la mise à jour",
+  "update.upToDate": "Vous êtes à jour",
+  "update.networkError": "Échec de la vérification des mises à jour. Veuillez vérifier votre connexion réseau et réessayer.",
   "changelog.title": "Quoi de neuf",
   "changelog.subtitle": "Version %1",
   "changelog.gotIt": "Compris",

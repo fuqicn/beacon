@@ -167,7 +167,7 @@ ApplicationWindow {
                     // Always anchored to the right edge — no x-calculation that
                     // would shift during the width animation.
                     anchors.right: parent.right
-                    anchors.rightMargin: 8
+                    anchors.rightMargin: 4
                     anchors.verticalCenter: parent.verticalCenter
                     width: 40
                     height: 40
@@ -619,6 +619,40 @@ ApplicationWindow {
                               + (isCompact ? navBar.height + 8 : 0)
     }
 
+    // Bottom-right toast notifications (update result, network errors, etc.)
+    Toast {
+        id: toast
+        x: parent.width - width - 24
+        y: updatePopup.bottomGap
+          + (updatePopup.visible ? updatePopup.height + 12 : 0)
+        z: 10
+    }
+
+    Connections {
+        target: kernel
+
+        // When a check finishes (manual or auto), tell the user what happened
+        // via a bottom-right toast. The UpdatePopup card only appears when an
+        // update is available; the toast covers the two outcomes that
+        // previously gave no feedback: "already latest" and "check failed".
+        function onCheckingUpdateChanged() {
+            if (kernel.checkingUpdate) return   // still in flight
+            if (kernel.updateAvailable)
+                return                         // card already announced it
+            if (!toastPending)
+                return
+            toastPending = false
+            if (kernel.updateCheckFailed) {
+                toast.kind = "error"
+                toast.show(I18n.tr("update.networkError"))
+            } else {
+                toast.kind = "success"
+                toast.show(I18n.tr("update.upToDate"))
+            }
+        }
+    }
+
+    property bool toastPending: false
     // Automatic crash dialog: opens with a parsed diagnosis when a launched
     // game exits abnormally (see kernel.gameCrashed).
     CrashDialog {

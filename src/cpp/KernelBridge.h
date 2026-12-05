@@ -153,12 +153,14 @@ Q_INVOKABLE void setLanguage(const QString &lang);
 private:
     void startUpdateTransfer(const QString &primaryUrl, const QString &fallbackUrl,
                              const QString &partFile, const QString &dest);
+    void startUpdateExtraction(const QByteArray &data, const QString &destDir);
     void finishUpdateDownload(bool ok, const QString &error, bool silent = false);
 
 public:
     Q_PROPERTY(QStringList changeLog READ getChangeLog NOTIFY changeLogChanged)
     Q_PROPERTY(bool checkingUpdate READ checkingUpdate NOTIFY checkingUpdateChanged)
     Q_PROPERTY(bool updateAvailable READ updateAvailable NOTIFY updateAvailableChanged)
+    Q_PROPERTY(bool updateCheckFailed READ updateCheckFailed NOTIFY updateCheckFailedChanged)
     Q_PROPERTY(QString latestVersion READ latestVersion NOTIFY latestVersionChanged)
     Q_PROPERTY(bool updateDownloading READ updateDownloading NOTIFY updateStatsChanged)
     Q_PROPERTY(qreal updateProgress READ updateProgress NOTIFY updateStatsChanged)
@@ -167,6 +169,7 @@ public:
     Q_PROPERTY(qint64 updateSpeedBytes READ updateSpeedBytes NOTIFY updateStatsChanged)
     bool updateAvailable() const { return m_updateAvailable; }
     bool checkingUpdate() const { return m_checkingUpdate; }
+    bool updateCheckFailed() const { return m_updateCheckFailed; }
     QString latestVersion() const { return m_latestVersion; }
     bool updateDownloading() const { return m_updateDownloading; }
     qreal updateProgress() const { return m_updateProgress; }
@@ -253,6 +256,7 @@ signals:
     void paletteChanged();
     void updateAvailableChanged();
     void checkingUpdateChanged();
+    void updateCheckFailedChanged();
     void latestVersionChanged();
     void changeLogChanged();
     void showChangelogChanged();
@@ -311,6 +315,7 @@ private:
 
     bool m_updateAvailable = false;
     bool m_checkingUpdate = false;
+    bool m_updateCheckFailed = false;
     QString m_latestVersion;
     QStringList m_changeLog;
     // Pending "what's new" dialog (first launch after an update).
@@ -327,6 +332,9 @@ private:
     // Active transfer targets so cancel/close can sweep the exact temp file.
     QString m_updatePartPath;
     QString m_updateDestPath;
+    // True while the downloaded zip is being unpacked on a worker thread;
+    // the GUI stays responsive, only cancel is suppressed during this window.
+    bool m_updateExtracting = false;
     QNetworkReply *m_updateReply = nullptr;   // active transfer, owned by nam
     QNetworkAccessManager *m_updateNam = nullptr;
     // Crash analysis state: structured diagnosis of the most recent crash and

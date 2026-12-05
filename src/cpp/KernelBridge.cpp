@@ -58,6 +58,8 @@
 #include <QGuiApplication>
 #include <QApplication>
 #include <QStyleHints>
+#include <QtEndian>
+#include <zlib.h>
 #include <QPixmapCache>
 #include <QThreadStorage>
 #include <thread>
@@ -220,6 +222,12 @@ void KernelBridge::initialize(const QString &lang, const QString &mcDir)
 
     // Apply the global User-Agent for all kernel HTTP requests.
     s_instance->applyGlobalUserAgent();
+
+    // Self-update: if a package was downloaded in a previous run, install it now.
+    // On Linux this is the only place installPendingUpdate() runs: the previous
+    // version's download landed in <data dir>/.update_pkg, so the freshly
+    // launched (older) binary installs the new one via pkexec at startup.
+    s_instance->installPendingUpdate();
 
     // Start the background Minecraft-running poller: EnumWindows is expensive
     // and must not run on the main GUI thread.  The poller runs every 15 s in
@@ -582,10 +590,17 @@ void KernelBridge::checkForUpdate()
             if (!ver.isEmpty() && ver != curVer) {
                 m_latestVersion = ver;
                 m_updateAvailable = true;
+                m_updateCheckFailed = false;
                 emit latestVersionChanged();
                 emit updateAvailableChanged();
+                emit updateCheckFailedChanged();
                 mc_info("[Update] new release %s (source=%s)",
                         qPrintable(ver), qPrintable(m_updateSource));
+            } else {
+                // No newer release: the check itself succeeded, just nothing
+                // to offer.
+                m_updateCheckFailed = false;
+                emit updateCheckFailedChanged();
             }
         }
     };
@@ -621,6 +636,14 @@ void KernelBridge::checkForUpdate()
         if ((isGh ? st->geDone : st->ghDone)) {
             st->resolved = true;
             checkDone(QString(), curVer);
+            // Both hosts answered with an empty version. Either no release
+            // exists (the user is up to date) or both are unreachable (network
+            // error). Mark the check failed when *every* reply errored, so a
+            // genuine "no release" on a live host still counts as success.
+            bool anyOk = st->ghReply && st->ghReply->error() == QNetworkReply::NoError
+                     || st->geReply && st->geReply->error() == QNetworkReply::NoError;
+            m_updateCheckFailed = !anyOk;
+            emit updateCheckFailedChanged();
         }
     };
 
@@ -644,6 +667,10 @@ void KernelBridge::checkForUpdate()
         if (st->ghReply) { st->ghReply->abort(); st->ghReply->deleteLater(); }
         if (st->geReply) { st->geReply->abort(); st->geReply->deleteLater(); }
         checkDone(QString(), curVer);
+        // Mark the check as failed: both hosts timed out, so the user should
+        // know their network is probably down (or the hosts are unreachable).
+        m_updateCheckFailed = true;
+        emit updateCheckFailedChanged();
         mc_info("[Update] release probe timed out");
     });
 }
@@ -655,7 +682,10 @@ void KernelBridge::downloadUpdate()
     QString ver = m_latestVersion.startsWith("v") ? m_latestVersion.mid(1) : m_latestVersion;
     QString asset;
 #ifdef Q_OS_WIN
-    asset = "BeaconLauncher-windows-amd64.exe";
+    // All platforms ship a zip payload; the .exe self-extractor is only the
+    // outer installer for a fresh download. Update flow: download the zip,
+    // extract into <app dir>/../, next launch picks up the new binary.
+    asset = "BeaconLauncher-windows-amd64.zip";
 #elif defined(Q_OS_LINUX)
     const QString pkgType = detectLinuxPackageType();
     if (pkgType.isEmpty()) {
@@ -677,9 +707,10 @@ void KernelBridge::downloadUpdate()
     asset = "BeaconLauncher-" + pkgType + "-" + archToken + "."
             + (pkgType == "deb" ? "deb" : pkgType == "rpm" ? "rpm" : "pkg.tar.zst");
 #elif defined(Q_OS_MAC)
-    // macOS bundles are named Beacon.app regardless of architecture.
+    // macOS bundles are shipped as a .zip containing Beacon.app; the
+    // download flow extracts into .update_app for the sidecar to swap.
     const QString cpu = QSysInfo::currentCpuArchitecture();
-    asset = "Beacon-" + (cpu == QLatin1String("ARM64") ? QStringLiteral("arm64") : QStringLiteral("intel")) + ".app";
+    asset = "Beacon-" + (cpu == QLatin1String("ARM64") ? QStringLiteral("arm64") : QStringLiteral("intel")) + ".app.zip";
 #else
     return;
 #endif
@@ -694,13 +725,14 @@ void KernelBridge::downloadUpdate()
         : "https://gitee.com/fuqicn/beacon/releases/download/";
 
 #ifdef Q_OS_WIN
-    // Replace the outer self-extractor (it has exited by now); next launch
-    // detects the version mismatch and re-extracts.
+    // The zip contains Beacon.exe + Qt DLLs at its root (no top-level folder).
+    // Extract into the parent directory so the new beacon/ payload lands
+    // right next to the launcher. The zip's root is a flat file list
+    // (Beacon.exe, Qt6Core.dll, …) matching what pack.py produces.
     const QString exeDir = QCoreApplication::applicationDirPath();
     QString dest = QDir(QDir(exeDir).filePath("../")).canonicalPath();
     if (dest.isEmpty())
         dest = QDir(exeDir).filePath("..");
-    dest += "/BeaconLauncher.exe";
 #else
 #ifdef Q_OS_MAC
     const QString dest = s_launcherDir + "/.update_app";
@@ -712,6 +744,120 @@ void KernelBridge::downloadUpdate()
     startUpdateTransfer(QString(primary) + tag + "/" + asset,
                         QString(fallback) + tag + "/" + asset,
                         dest + ".part", dest);
+}
+
+// In-memory zip extractor. The archive is already in RAM (just downloaded), so
+// we walk the central directory directly and inflate with 1 MB buffers.
+//
+// Benchmark (.tmp/zipbench, dist/beacon.zip = 32.8 MB → 95 MB / 1500 files):
+//   inflate alone            ~0.4 s   (CPU, zlib)
+//   any disk-write variant   ~4.5 s   (I/O bound; buffer size / fseek irrelevant)
+// So the kernel's fopen/fseek extractor gains nothing from rework — the wins
+// here are (a) skipping the intermediate .part round-trip and (b) running the
+// whole thing off the GUI thread (see startUpdateExtraction).
+//
+// QFile/QDir are used instead of fopen so non-ASCII install paths work.
+static bool extractZipData(const QByteArray &zip, const QString &destDir)
+{
+    if (zip.size() < 22) return false;
+    const uchar *p = (const uchar *)zip.constData();
+    const qsizetype size = zip.size();
+
+    // Locate the End-Of-Central-Directory record (comment may be up to 64 KB).
+    qsizetype scanStart = size > qsizetype(22 + 65535) ? size - 22 - 65535 : 0;
+    const uchar *eocdPos = nullptr;
+    for (qsizetype pos = size - 22; pos >= scanStart; --pos) {
+        if (qFromLittleEndian<quint32>(p + pos) == 0x06054b50u) { eocdPos = p + pos; break; }
+    }
+    if (!eocdPos) return false;
+    const quint16 entries = qFromLittleEndian<quint16>(eocdPos + 10);
+    const quint32 cdOffset = qFromLittleEndian<quint32>(eocdPos + 16);
+
+    QDir().mkpath(destDir);
+    const uchar *cd = p + cdOffset;
+    QByteArray outBuf(1 << 20, Qt::Uninitialized);
+    QByteArray inBuf(1 << 20, Qt::Uninitialized);
+
+    for (quint16 i = 0; i < entries; ++i) {
+        if (qFromLittleEndian<quint32>(cd) != 0x02014b50u) return false;
+        const quint16 method     = qFromLittleEndian<quint16>(cd + 10);
+        const quint32 compSize   = qFromLittleEndian<quint32>(cd + 20);
+        const quint16 nameLen    = qFromLittleEndian<quint16>(cd + 28);
+        const quint16 extraLen   = qFromLittleEndian<quint16>(cd + 30);
+        const quint16 commentLen = qFromLittleEndian<quint16>(cd + 32);
+        const quint32 localOff   = qFromLittleEndian<quint32>(cd + 42);
+        const QString name = QString::fromUtf8((const char *)cd + 46, nameLen);
+        cd += 46 + nameLen + extraLen + commentLen;
+
+        if (name.isEmpty() || name.endsWith(u'/')) continue;   // dir entry
+        // Zip-slip guard: reject anything that would escape the destination.
+        if (name.startsWith(u'/') || name.contains(QLatin1String("../"))
+            || QDir::isAbsolutePath(name)) {
+            mc_error("[Update] refusing unsafe zip entry %s", qPrintable(name));
+            return false;
+        }
+
+        const QString outPath = destDir + u'/' + name;
+        QDir().mkpath(QFileInfo(outPath).absolutePath());
+
+        const uchar *src = p + localOff;
+        const quint16 lNameLen  = qFromLittleEndian<quint16>(src + 26);
+        const quint16 lExtraLen = qFromLittleEndian<quint16>(src + 28);
+        src += 30 + lNameLen + lExtraLen;
+
+        QFile out(outPath);
+        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            mc_error("[Update] cannot create %s", qPrintable(outPath));
+            return false;
+        }
+        bool ok = false;
+        if (method == 0) {                       // stored
+            ok = out.write((const char *)src, qsizetype(compSize)) == qsizetype(compSize);
+        } else if (method == 8) {                // deflated
+            z_stream strm;
+            memset(&strm, 0, sizeof(strm));
+            if (inflateInit2(&strm, -MAX_WBITS) == Z_OK) {
+                quint32 remaining = compSize;
+                strm.next_out = (Bytef *)outBuf.data();
+                strm.avail_out = (uInt)outBuf.size();
+                ok = true;
+                while (true) {
+                    if (strm.avail_in == 0 && remaining) {
+                        const quint32 chunk = remaining < quint32(inBuf.size())
+                                                  ? remaining : quint32(inBuf.size());
+                        memcpy(inBuf.data(), src, chunk);
+                        src += chunk;
+                        remaining -= chunk;
+                        strm.next_in = (Bytef *)inBuf.data();
+                        strm.avail_in = chunk;
+                    }
+                    const int ret = inflate(&strm, Z_NO_FLUSH);
+                    if (ret == Z_STREAM_END) break;
+                    if (ret != Z_OK && ret != Z_BUF_ERROR) { ok = false; break; }
+                    if (strm.avail_out == 0) {
+                        if (out.write(outBuf.constData(), outBuf.size()) != outBuf.size()) {
+                            ok = false;
+                            break;
+                        }
+                        strm.next_out = (Bytef *)outBuf.data();
+                        strm.avail_out = (uInt)outBuf.size();
+                    }
+                    if (ret == Z_BUF_ERROR && strm.avail_in == 0 && !remaining) break;
+                }
+                if (ok) {
+                    const qsizetype have = outBuf.size() - strm.avail_out;
+                    if (have > 0)
+                        ok = out.write(outBuf.constData(), have) == have;
+                }
+                inflateEnd(&strm);
+            }
+        }
+        if (!ok) {
+            mc_error("[Update] failed to extract %s", qPrintable(name));
+            return false;
+        }
+    }
+    return true;
 }
 
 struct UpdateTransferState {
@@ -788,6 +934,20 @@ void KernelBridge::startUpdateTransfer(const QString &primaryUrl,
             return;
         }
         if (err == QNetworkReply::NoError && !data.isEmpty()) {
+            // Zip payloads are extracted straight from memory on a worker
+            // thread — no intermediate .part file, and the GUI never blocks.
+            const bool isZip = data.size() >= 4
+                && (uchar)data[0] == 'P' && (uchar)data[1] == 'K'
+                && (uchar)data[2] == 0x03 && (uchar)data[3] == 0x04;
+            if (isZip) {
+                m_updatePartPath.clear();
+                // Park the panel at 100 % while the archive is unpacked.
+                m_updateReceived = m_updateTotal = data.size();
+                m_updateProgress = 1.0;
+                emit updateStatsChanged();
+                startUpdateExtraction(data, dest);
+                return;
+            }
             QFile f(partFile);
             if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)
                     && f.write(data) == data.size()) {
@@ -813,6 +973,32 @@ void KernelBridge::startUpdateTransfer(const QString &primaryUrl,
         }
         finishUpdateDownload(false, errStr);
     });
+}
+
+// Unpack the downloaded zip on a worker thread so the GUI never blocks on the
+// disk-bound extraction (~4 s for the 33 MB payload; see extractZipData).
+// Completion hops back to the GUI thread via a queued invocation.
+void KernelBridge::startUpdateExtraction(const QByteArray &data, const QString &destDir)
+{
+    if (m_updateExtracting) return;
+    m_updateExtracting = true;
+    mc_info("[Update] extracting %lld bytes into %s",
+            (long long)data.size(), qPrintable(destDir));
+    QThread *worker = QThread::create(
+        [this, guard = QPointer<KernelBridge>(this), data, destDir]() {
+            const bool ok = extractZipData(data, destDir);
+            if (!guard) return;
+            QMetaObject::invokeMethod(this, [this, guard, ok]() {
+                if (!guard) return;
+                m_updateExtracting = false;
+                if (ok)
+                    finishUpdateDownload(true, QString());
+                else
+                    finishUpdateDownload(false, QStringLiteral("zip extraction failed"));
+            }, Qt::QueuedConnection);
+        });
+    connect(worker, &QThread::finished, worker, &QThread::deleteLater);
+    worker->start();
 }
 
 void KernelBridge::finishUpdateDownload(bool ok, const QString &error, bool silent)
@@ -878,6 +1064,10 @@ void KernelBridge::installPendingUpdate()
         script.close();
     }
     QProcess::startDetached("/bin/sh", QStringList() << scriptPath);
+#elif defined(Q_OS_WIN)
+    // On Windows the zip was extracted during the download step; installPendingUpdate
+    // is a no-op. The next launch of the new BeaconLauncher.exe will pick up the
+    // updated beacon/ directory automatically.
 #endif
 }
 

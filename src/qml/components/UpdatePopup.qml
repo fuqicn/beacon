@@ -26,14 +26,6 @@ import QtQuick.Layouts
 Popup {
     id: root
     modal: false
-    // Smooth open/close animation (opacity + scale from centre).
-    // Gated by Theme.animationsEnabled so users who disable animations in
-    // settings still get instant switches.
-    opacity: visible ? 1 : 0
-    scale: visible ? 1 : 0.92
-    Behavior on opacity { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
-    Behavior on scale  { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
-
     closePolicy: Popup.NoAutoClose
     focus: false
     padding: 0
@@ -41,19 +33,16 @@ Popup {
 
     parent: Overlay.overlay
     property real bottomGap: 24
+    x: parent.width - width - 24
     y: parent.height - height - bottomGap
 
     visible: kernel.updateAvailable && !kernel.updateDownloading && !dismissed
     property bool dismissed: false
 
-    // Animation: slide in from bottom-right with fade
-    property real animX: parent.width - width - 24
-    x: dismissed ? animX : animX + 20
-    opacity: dismissed ? 0 : 1
-    scale: dismissed ? 0.95 : 1
-    Behavior on opacity { enabled: Theme.animationsEnabled; NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
-    Behavior on scale { enabled: Theme.animationsEnabled; NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
-    Behavior on x { enabled: Theme.animationsEnabled; NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
+    Behavior on opacity { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+    Behavior on scale  { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+    opacity: visible ? 1 : 0
+    scale: visible ? 1 : 0.92
 
     background: Rectangle {
         radius: Theme.shapeExtraLarge
@@ -67,9 +56,10 @@ Popup {
         anchors.margins: 16
         spacing: 10
 
+        // Header: download icon + title + close button
         RowLayout {
             Layout.fillWidth: true
-            spacing: 10
+            spacing: 8
 
             AppIcon {
                 iconName: "download"
@@ -79,29 +69,42 @@ Popup {
 
             Text {
                 Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
                 text: I18n.tr("update.title").replace("%1", kernel.latestVersion)
-                font.pixelSize: 13; font.weight: Font.DemiBold
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
                 color: palette.text
                 elide: Text.ElideRight
             }
 
             Button {
+                id: closeBtn
                 flat: true
-                implicitWidth: 28; implicitHeight: 28
+                implicitWidth: 28
+                implicitHeight: 28
+                padding: 0
+                Layout.alignment: Qt.AlignVCenter
                 onClicked: root.dismissed = true
-                contentItem: Text {
-                    text: "\u2715"
-                    font.pixelSize: 12
-                    color: palette.placeholderText
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+
+                contentItem: AppIcon {
+                    iconName: "xmark"
+                    iconSize: 14
                 }
-                ToolTip.visible: hovered
+
+                background: Rectangle {
+                    radius: Theme.shapeSmall
+                    color: closeBtn.hovered || closeBtn.pressed
+                           ? Theme.hoverOverlay
+                           : "transparent"
+                }
+
+                ToolTip.visible: closeBtn.hovered
                 ToolTip.delay: 500
                 ToolTip.text: I18n.tr("update.later")
             }
         }
 
+        // Description
         Text {
             Layout.fillWidth: true
             text: I18n.tr("update.desc")
@@ -111,13 +114,7 @@ Popup {
             lineHeight: 1.3
         }
 
-        Rectangle {
-            Layout.fillWidth: true
-            height: 1
-            color: palette.mid
-            opacity: 0.2
-        }
-
+        // Action row: right-aligned buttons
         RowLayout {
             Layout.fillWidth: true
             spacing: 8

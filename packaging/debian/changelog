@@ -1,3 +1,13 @@
+beacon-launcher (1.0.3-1) unstable; urgency=medium
+
+  * Fix theme switching bugs: sidebar/title text and icons follow dark/light changes (system-follow mode)
+  * Honor theme/mode from settings.ini at startup (dark config no longer launches light)
+  * Manual theme switch persists across restarts via settings.ini
+  * Extract update zip payloads off the GUI thread to prevent UI freeze (~4.5s disk IO -> off-thread)
+  * Update flow: download .zip payload, extract with kernel mc_zip_extract, apply then apply
+
+ -- fuqicn <fuqi2012cn@outlook.com>  Mon, 24 Aug 2026 20:00:00 +0800
+
 beacon-launcher (1.0.4-1) unstable; urgency=medium
 
   * Upstream release 1.0.4.

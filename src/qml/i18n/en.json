@@ -321,6 +321,8 @@
   "update.desc": "A new version is available. Would you like to download and update?",
   "update.cancel": "Cancel",
   "update.download": "Download Update",
+  "update.upToDate": "You are up to date",
+  "update.networkError": "Update check failed. Please check your network connection and try again.",
   "changelog.title": "What's new",
   "changelog.subtitle": "Version %1",
   "changelog.gotIt": "Got it",

@@ -566,8 +566,11 @@ Item {
                         Button {
                             text: I18n.tr("settings.checkUpdate")
                             enabled: !kernel.checkingUpdate && !kernel.updateDownloading
-                            onClicked: root.manualChecked = false
-                                       , kernel.checkForUpdate()
+                            onClicked: {
+                                root.manualChecked = false
+                                window.toastPending = true
+                                kernel.checkForUpdate()
+                            }
                         }
                     }
                 }

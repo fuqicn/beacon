@@ -52,6 +52,7 @@
 #include <QJsonObject>
 #include <QFileInfoList>
 #include <QDateTime>
+#include <QCoreApplication>
 #include <QDesktopServices>
 #include <QUrl>
 #include <QProcess>
@@ -513,6 +514,124 @@ static QString findLinuxUpdatePackage(const QString &dir)
     }
     return QString();
 }
+
+// Read the release version out of a native package without installing it.
+static QString linuxPackageVersion(const QString &pkgPath)
+{
+    QProcess proc;
+    if (pkgPath.endsWith(QLatin1String(".deb"))) {
+        proc.start(QStringLiteral("dpkg-deb"),
+                   {QStringLiteral("--field"), pkgPath, QStringLiteral("Version")});
+        if (proc.waitForFinished(3000))
+            return QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+    } else if (pkgPath.endsWith(QLatin1String(".rpm"))) {
+        proc.start(QStringLiteral("rpm"),
+                   {QStringLiteral("--query"), QStringLiteral("--package"), pkgPath,
+                    QStringLiteral("--queryformat"), QStringLiteral("%{VERSION}")});
+        if (proc.waitForFinished(3000))
+            return QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+    } else if (pkgPath.endsWith(QLatin1String(".pkg.tar.zst"))) {
+        proc.start(QStringLiteral("tar"),
+                   {QStringLiteral("-xOf"), pkgPath, QStringLiteral("--wildcards"),
+                    QStringLiteral("*.PKGINFO")});
+        if (proc.waitForFinished(3000)) {
+            const QString info = QString::fromUtf8(proc.readAllStandardOutput());
+            const QRegularExpression re(QStringLiteral("^pkgver\\s*=\\s*(.+)"),
+                                        QRegularExpression::MultilineOption);
+            const QRegularExpressionMatch m = re.match(info);
+            if (m.hasMatch())
+                return m.captured(1).trimmed();
+        }
+    }
+    return QString();
+}
+#endif
+
+#ifdef Q_OS_MAC
+// Read the release version from the freshly unpacked .app bundle.
+static QString macBundleVersion(const QString &appPath)
+{
+    const QString plist = appPath + QStringLiteral("/Contents/Info.plist");
+    if (!QFileInfo::exists(plist))
+        return QString();
+    QProcess proc;
+    proc.start(QStringLiteral("plutil"),
+               {QStringLiteral("-extract"),
+                QStringLiteral("CFBundleShortVersionString"),
+                QStringLiteral("-o"), QStringLiteral("-"), plist});
+    if (proc.waitForFinished(2000))
+        return QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+    return QString();
+}
+#endif
+
+#if defined(Q_OS_LINUX) || defined(Q_OS_MAC)
+// Quote a path for /bin/sh.
+static QString shellQuote(const QString &value)
+{
+    QString escaped = value;
+    escaped.replace(QLatin1Char('\''), QLatin1String("'\\''"));
+    return QLatin1Char('\'') + escaped + QLatin1Char('\'');
+}
+
+// Write an updater script to a unique temp file and run it detached with
+// /bin/sh (so no +x bit is needed). The script always waits for this process
+// to exit before touching the installed files.
+static bool startDetachedUpdateScript(const QString &script, const QString &tag)
+{
+    const QString path = QDir::tempPath() + QStringLiteral("/beacon-") + tag
+        + QLatin1Char('-') + QString::number(QCoreApplication::applicationPid())
+        + QStringLiteral(".sh");
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        mc_error("[Update] cannot write installer script %s", qPrintable(path));
+        return false;
+    }
+    f.write(script.toUtf8());
+    f.close();
+    const bool ok = QProcess::startDetached(QStringLiteral("/bin/sh"),
+                                            QStringList{path});
+    if (!ok)
+        mc_error("[Update] cannot start installer script %s", qPrintable(path));
+    return ok;
+}
+#endif
+
+#ifdef Q_OS_WIN
+// The self-extracting launcher installs into <install root>/beacon/. An update
+// zip unpacked next to Beacon.exe therefore only makes sense in that layout
+// (a development build in build/ must not be "updated" into ./beacon).
+static bool isWindowsInstalledLayout()
+{
+    return QFileInfo(QCoreApplication::applicationDirPath()).fileName()
+               .compare(QLatin1String("beacon"), Qt::CaseInsensitive) == 0;
+}
+
+static QString windowsInstallRoot()
+{
+    QString root = QFileInfo(QCoreApplication::applicationDirPath()
+                             + QStringLiteral("/..")).canonicalFilePath();
+    if (root.isEmpty())
+        root = QDir::cleanPath(QCoreApplication::applicationDirPath()
+                               + QStringLiteral("/.."));
+    return root;
+}
+
+// Marker naming the release the extracted self-extractor will install. It
+// lives outside beacon/ so the installer's directory swap does not delete it.
+static QString windowsUpdateMarkerPath()
+{
+    return windowsInstallRoot() + QStringLiteral("/.beacon_update_pending");
+}
+
+static QString findWindowsUpdater()
+{
+    const QString root = windowsInstallRoot();
+    const QFileInfoList list = QDir(root).entryInfoList(
+        {QStringLiteral("BeaconLauncher-windows-*.exe")},
+        QDir::Files, QDir::Time);
+    return list.isEmpty() ? QString() : list.first().absoluteFilePath();
+}
 #endif
 
 // Remove an update target that may be a file (Windows) or a directory
@@ -576,6 +695,21 @@ void KernelBridge::prepareShutdown()
     };
     for (const QString &stale : staleTemps)
         QDir(stale).removeRecursively();
+
+    // A downloaded update whose install time was set to "on close": start the
+    // platform updater now. It waits for this process to disappear (Linux/macOS
+    // via kill -0, Windows via --wait-pid), applies the update and does not
+    // relaunch — the user closed the launcher on purpose.
+    if (m_settingsManager
+        && m_settingsManager->globalValue(QStringLiteral("update/installMode"))
+               .toString() == QLatin1String("close")) {
+        mc_info("[Update] install-on-close: starting platform updater");
+        if (installPendingUpdate(false) && m_settingsManager) {
+            m_settingsManager->setGlobalValue(QStringLiteral("update/installMode"),
+                                              QString());
+            m_settingsManager->sync();
+        }
+    }
 }
 
 // Fire one release-API probe. Returns the reply; latency is measured by the
@@ -619,38 +753,42 @@ void KernelBridge::checkForUpdate()
         }
     };
 
-    auto checkDone = [this, guard](const QString &newVer, QString curVer) {
-        if (guard) {
-            m_checkingUpdate = false;
-            emit checkingUpdateChanged();
-            // Release tags look like "v-1.0.4" or "v1.0.4"; compare the bare
-            // version, otherwise a freshly installed build offers to update to
-            // the version it is already running.
-            QString ver = newVer;
-            if (ver.startsWith(QLatin1String("v")))
-                ver = ver.mid(1);
-            if (ver.startsWith(QLatin1String("-")))
-                ver = ver.mid(1);
-            if (!ver.isEmpty() && ver != curVer) {
-                m_latestVersion = ver;
-                m_updateAvailable = true;
-                m_updateCheckFailed = false;
-                emit latestVersionChanged();
-                emit updateAvailableChanged();
-                emit updateCheckFailedChanged();
-                mc_info("[Update] new release %s (source=%s)",
-                        qPrintable(ver), qPrintable(m_updateSource));
-            } else {
-                // Same version: the check itself succeeded, nothing to offer.
-                // Clear a previously offered update in case the release list
-                // changed between checks.
-                if (m_updateAvailable) {
-                    m_updateAvailable = false;
-                    emit updateAvailableChanged();
-                }
-                m_updateCheckFailed = false;
-                emit updateCheckFailedChanged();
-            }
+    auto checkDone = [this, guard](const QString &newVer, const QString &curVer,
+                                   bool failed) {
+        if (!guard) return;
+        // Release tags look like "v-1.0.4" or "v1.0.4"; compare the bare
+        // version, otherwise a freshly installed build offers to update to
+        // the version it is already running.
+        QString ver = newVer;
+        if (ver.startsWith(QLatin1String("v")))
+            ver = ver.mid(1);
+        if (ver.startsWith(QLatin1String("-")))
+            ver = ver.mid(1);
+
+        const bool available = !failed && !ver.isEmpty() && ver != curVer;
+        const bool wasAvailable = m_updateAvailable;
+        m_updateCheckFailed = failed;
+        if (available) {
+            m_latestVersion = ver;
+            m_updateAvailable = true;
+            emit latestVersionChanged();
+        } else {
+            m_updateAvailable = false;
+        }
+
+        // Publish the outcome *before* checkingUpdateChanged: the QML handler
+        // for that signal reads updateAvailable/updateCheckFailed to pick the
+        // toast. Emitting it first made a manual check announce "already up
+        // to date" even when a newer release had just been found.
+        if (available || wasAvailable)
+            emit updateAvailableChanged();
+        emit updateCheckFailedChanged();
+        m_checkingUpdate = false;
+        emit checkingUpdateChanged();
+
+        if (available) {
+            mc_info("[Update] new release %s (source=%s)",
+                    qPrintable(ver), qPrintable(m_updateSource));
         }
     };
 
@@ -678,21 +816,19 @@ void KernelBridge::checkForUpdate()
         if (!ver.isEmpty()) {
             st->resolved = true;
             m_updateSource = QString::fromLatin1(name);
-            checkDone(ver, curVer);           // fastest usable answer wins
+            checkDone(ver, curVer, false);    // fastest usable answer wins
             return;
         }
         // Empty result: wait for the other host before giving up.
         if ((isGh ? st->geDone : st->ghDone)) {
             st->resolved = true;
-            checkDone(QString(), curVer);
             // Both hosts answered with an empty version. Either no release
             // exists (the user is up to date) or both are unreachable (network
             // error). Mark the check failed when *every* reply errored, so a
             // genuine "no release" on a live host still counts as success.
             bool anyOk = st->ghReply && st->ghReply->error() == QNetworkReply::NoError
                      || st->geReply && st->geReply->error() == QNetworkReply::NoError;
-            m_updateCheckFailed = !anyOk;
-            emit updateCheckFailedChanged();
+            checkDone(QString(), curVer, !anyOk);
         }
     };
 
@@ -715,11 +851,9 @@ void KernelBridge::checkForUpdate()
         // Abort the stragglers; their finished handlers still run teardown.
         if (st->ghReply) { st->ghReply->abort(); st->ghReply->deleteLater(); }
         if (st->geReply) { st->geReply->abort(); st->geReply->deleteLater(); }
-        checkDone(QString(), curVer);
         // Mark the check as failed: both hosts timed out, so the user should
         // know their network is probably down (or the hosts are unreachable).
-        m_updateCheckFailed = true;
-        emit updateCheckFailedChanged();
+        checkDone(QString(), curVer, true);
         mc_info("[Update] release probe timed out");
     });
 }
@@ -1165,74 +1299,255 @@ void KernelBridge::finishUpdateDownload(bool ok, const QString &error, bool sile
 
     if (ok) {
         m_updateAvailable = false;
+        // The zip is unpacked and one platform step away from being installed;
+        // ask the user when to apply it (UpdateInstallDialog.qml).
+        m_updateReady = true;
         emit updateAvailableChanged();
+        emit updateReadyChanged();
         // Add changelog entry for this update
         QString ver = m_latestVersion.startsWith("v") ? m_latestVersion.mid(1) : m_latestVersion;
         m_changeLog.prepend(QString("[%1] %2").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd"), ver));
         emit changeLogChanged();
+#ifdef Q_OS_WIN
+        // On Windows the "payload" is the extracted self-extractor next to
+        // Beacon.exe. Remember the release it installs so an update scheduled
+        // for "next launch" also runs when Beacon.exe is started directly
+        // instead of through the shortcut's launcher.
+        if (isWindowsInstalledLayout() && !ver.isEmpty()) {
+            QFile marker(windowsUpdateMarkerPath());
+            if (marker.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+                marker.write(ver.toUtf8() + '\n');
+        }
+#endif
         mc_info("[Update] package saved (%s source)", qPrintable(m_updateSource));
     } else if (!silent) {
         mc_error("[Update] download failed: %s", qPrintable(error));
     }
 }
 
-void KernelBridge::installPendingUpdate()
+bool KernelBridge::installPendingUpdate(bool relaunch)
 {
-#ifdef Q_OS_LINUX
-    const QString pkgDir = s_launcherDir + "/.update_pkg";
+#ifdef Q_OS_WIN
+    // The downloaded zip only wraps the self-extracting launcher; it was
+    // unpacked beside Beacon.exe during download. The marker records which
+    // release that launcher installs.
+    if (!isWindowsInstalledLayout()) {
+        mc_info("[Update] Windows: not an installed layout, skipping self-update");
+        return false;
+    }
+    const QString markerPath = windowsUpdateMarkerPath();
+    QString targetVersion;
+    {
+        QFile marker(markerPath);
+        if (!marker.exists())
+            return false;
+        if (marker.open(QIODevice::ReadOnly | QIODevice::Text))
+            targetVersion = QString::fromUtf8(marker.readAll()).trimmed();
+    }
+    const QString currentVersion = readVersion();
+    // Same release on both sides: nothing left to install.
+    if (targetVersion.isEmpty()
+        || (!currentVersion.isEmpty() && targetVersion == currentVersion)) {
+        QFile::remove(markerPath);
+        mc_info("[Update] Windows: no pending update (target=%s current=%s)",
+                qPrintable(targetVersion), qPrintable(currentVersion));
+        return false;
+    }
+    const QString updater = findWindowsUpdater();
+    if (updater.isEmpty()) {
+        mc_error("[Update] Windows: BeaconLauncher-windows-*.exe missing in %s",
+                 qPrintable(windowsInstallRoot()));
+        QFile::remove(markerPath);
+        return false;
+    }
+    // The launcher is a self-extractor: with the version marker present it
+    // refreshes beacon/ and starts Beacon (default mode) — which is the
+    // "restart to install" path. The user's launch shortcut points at it, so
+    // the replacement survives.
+    QStringList args{QStringLiteral("--wait-pid"),
+                     QString::number(QCoreApplication::applicationPid())};
+    if (!relaunch)
+        args << QStringLiteral("--update-only");
+    mc_info("[Update] Windows: starting %s (relaunch=%d)",
+            qPrintable(updater), relaunch ? 1 : 0);
+    if (!QProcess::startDetached(updater, args, windowsInstallRoot())) {
+        mc_error("[Update] Windows: cannot start the update launcher");
+        return false;
+    }
+    QFile::remove(markerPath);
+    return true;
+
+#elif defined(Q_OS_LINUX)
+    const QString pkgDir = s_launcherDir + QStringLiteral("/.update_pkg");
     const QString pkgPath = findLinuxUpdatePackage(pkgDir);
-    if (pkgPath.isEmpty()) return;
-    QString cmd;
-    QStringList args;
-    if (pkgPath.endsWith(".deb")) {
-        cmd = "pkexec"; args << "dpkg" << "-i" << pkgPath;
-    } else if (pkgPath.endsWith(".rpm")) {
-        if (QFile::exists("/usr/bin/dnf"))
-            { cmd = "pkexec"; args << "dnf" << "install" << "-y" << pkgPath; }
-        else if (QFile::exists("/usr/bin/zypper"))
-            { cmd = "pkexec"; args << "zypper" << "install" << "-y" << "--force" << pkgPath; }
+    if (pkgPath.isEmpty())
+        return false;
+
+    const QString currentVersion = readVersion();
+    const QString pkgVersion = linuxPackageVersion(pkgPath);
+    if (pkgVersion.isEmpty()) {
+        // Unreadable/corrupt package: drop it instead of prompting for a
+        // password on every launch.
+        mc_error("[Update] Linux: cannot read the package version, dropping %s",
+                 qPrintable(pkgPath));
+        QDir(pkgDir).removeRecursively();
+        return false;
+    }
+    if (!currentVersion.isEmpty() && pkgVersion == currentVersion) {
+        mc_info("[Update] Linux: %s is already installed, removing leftover package",
+                qPrintable(pkgVersion));
+        QDir(pkgDir).removeRecursively();
+        return false;
+    }
+
+    QString installCommand;
+    if (pkgPath.endsWith(QLatin1String(".deb"))) {
+        installCommand = QStringLiteral("pkexec dpkg -i ") + shellQuote(pkgPath);
+    } else if (pkgPath.endsWith(QLatin1String(".rpm"))) {
+        if (QFile::exists(QStringLiteral("/usr/bin/dnf")))
+            installCommand = QStringLiteral("pkexec dnf install -y ") + shellQuote(pkgPath);
+        else if (QFile::exists(QStringLiteral("/usr/bin/zypper")))
+            installCommand = QStringLiteral("pkexec zypper install -y --force ") + shellQuote(pkgPath);
         else
-            { cmd = "pkexec"; args << "rpm" << "-Uvh" << pkgPath; }
-    } else if (pkgPath.endsWith(".pkg.tar.zst")) {
-        cmd = "pkexec"; args << "pacman" << "-U" << "--noconfirm" << pkgPath;
+            installCommand = QStringLiteral("pkexec rpm -Uvh ") + shellQuote(pkgPath);
+    } else if (pkgPath.endsWith(QLatin1String(".pkg.tar.zst"))) {
+        installCommand = QStringLiteral("pkexec pacman -U --noconfirm ") + shellQuote(pkgPath);
     }
-    if (!cmd.isEmpty()) {
-        mc_info("[Update] installing %s via %s", qPrintable(pkgPath), qPrintable(cmd));
-        QProcess::startDetached(cmd, args);
+    if (installCommand.isEmpty()) {
+        mc_error("[Update] Linux: unsupported package %s", qPrintable(pkgPath));
+        return false;
     }
-    // Do not delete the package here: the detached package manager may still
-    // be opening it, and a failed install should be retryable next launch.
+
+    // The launcher exits first; only then does pkexec ask for the password and
+    // replace the package. A successful install removes the payload and, when
+    // requested, starts the (now updated) binary again. Without the relaunch
+    // step a "install now" looked like a crash and users had to start Beacon
+    // manually.
+    const QString logPath = s_launcherDir + QStringLiteral("/update-install.log");
+    QString script;
+    script += QStringLiteral("#!/bin/sh\n");
+    script += QStringLiteral("exec >> ") + shellQuote(logPath) + QStringLiteral(" 2>&1\n");
+    script += QStringLiteral("echo \"[beacon-update] waiting for launcher to exit\"\n");
+    script += QStringLiteral("while kill -0 ")
+            + QString::number(QCoreApplication::applicationPid())
+            + QStringLiteral(" 2>/dev/null; do sleep 0.2; done\n");
+    script += installCommand + QStringLiteral("\nrc=$?\n");
+    script += QStringLiteral("if [ $rc -eq 0 ]; then rm -rf ")
+            + shellQuote(pkgDir) + QStringLiteral("; else echo \"install failed: $rc\"; fi\n");
+    if (relaunch) {
+        script += QStringLiteral("if [ $rc -eq 0 ]; then (setsid ")
+                + shellQuote(QCoreApplication::applicationFilePath())
+                + QStringLiteral(" >/dev/null 2>&1 &); fi\n");
+    }
+    script += QStringLiteral("rm -f \"$0\"\n");
+
+    mc_info("[Update] Linux: scheduling install of %s (relaunch=%d)",
+            qPrintable(pkgPath), relaunch ? 1 : 0);
+    return startDetachedUpdateScript(script, QStringLiteral("linux-update"));
+
 #elif defined(Q_OS_MAC)
-    const QString appPath = s_launcherDir + "/.update_app";
-    if (!QFileInfo(appPath + QStringLiteral("/Contents/Info.plist")).isFile()) return;
-    mc_info("[Update] macOS: spawning sidecar to replace app");
-    // applicationDirPath() is <bundle>/Contents/MacOS, so the bundle itself is
-    // two levels up. Using applicationDirPath() directly would try to replace
-    // <bundle>/Contents/MacOS/Beacon.app and leave the real bundle untouched.
-    QString bundlePath = QFileInfo(
-        QCoreApplication::applicationDirPath()
-        + QStringLiteral("/../..")).canonicalFilePath();
-    if (bundlePath.isEmpty())
-        bundlePath = QDir::cleanPath(
-            QCoreApplication::applicationDirPath() + QStringLiteral("/../.."));
-    // Write a shell script to /tmp to avoid shell-escaping nightmares.
-    const QString scriptPath = QDir::tempPath() + "/beacon-update-sidecar.sh";
-    QFile script(scriptPath);
-    if (script.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        QTextStream out(&script);
-        out << "#!/bin/sh\n";
-        out << "while kill -0 " << QCoreApplication::applicationPid() << " 2>/dev/null; do sleep 0.2; done\n";
-        out << "rm -rf '" << bundlePath << "' && ";
-        out << "mv '" << appPath << "' '" << bundlePath << "' && ";
-        out << "open '" << bundlePath << "'\n";
-        script.close();
+    const QString appPath = s_launcherDir + QStringLiteral("/.update_app");
+    if (!QFileInfo(appPath + QStringLiteral("/Contents/Info.plist")).isFile())
+        return false;
+
+    const QString currentVersion = readVersion();
+    const QString newVersion = macBundleVersion(appPath);
+    if (!newVersion.isEmpty() && !currentVersion.isEmpty()
+        && newVersion == currentVersion) {
+        mc_info("[Update] macOS: %s is already installed, removing leftover app",
+                qPrintable(newVersion));
+        QDir(appPath).removeRecursively();
+        return false;
     }
-    QProcess::startDetached("/bin/sh", QStringList() << scriptPath);
-#elif defined(Q_OS_WIN)
-    // On Windows the zip was extracted during the download step; installPendingUpdate
-    // is a no-op. The next launch of the new BeaconLauncher.exe will pick up the
-    // updated beacon/ directory automatically.
+
+    // Only a real .app bundle can swap itself; a development binary in build/
+    // must never "replace" an arbitrary directory.
+    const QString appDir = QCoreApplication::applicationDirPath();
+    if (!appDir.contains(QLatin1String(".app/Contents/MacOS"))) {
+        mc_info("[Update] macOS: not running from a .app bundle, skipping install");
+        return false;
+    }
+    QString bundlePath = QFileInfo(appDir + QStringLiteral("/../..")).canonicalFilePath();
+    if (bundlePath.isEmpty())
+        bundlePath = QDir::cleanPath(appDir + QStringLiteral("/../.."));
+
+    // The bundle is replaced after this process exits (a running .app cannot
+    // overwrite itself), then reopened unless only an install was requested.
+    QString script;
+    script += QStringLiteral("#!/bin/sh\n");
+    script += QStringLiteral("exec >> ")
+            + shellQuote(s_launcherDir + QStringLiteral("/update-install.log"))
+            + QStringLiteral(" 2>&1\n");
+    script += QStringLiteral("while kill -0 ")
+            + QString::number(QCoreApplication::applicationPid())
+            + QStringLiteral(" 2>/dev/null; do sleep 0.2; done\n");
+    script += QStringLiteral("if rm -rf ") + shellQuote(bundlePath)
+            + QStringLiteral(" && mv ") + shellQuote(appPath)
+            + QLatin1Char(' ') + shellQuote(bundlePath) + QStringLiteral("; then\n");
+    script += QStringLiteral("  xattr -dr com.apple.quarantine ")
+            + shellQuote(bundlePath) + QStringLiteral(" 2>/dev/null\n");
+    if (relaunch)
+        script += QStringLiteral("  open ") + shellQuote(bundlePath) + QStringLiteral("\n");
+    script += QStringLiteral("fi\n");
+    script += QStringLiteral("rm -f \"$0\"\n");
+
+    mc_info("[Update] macOS: scheduling bundle swap (relaunch=%d)",
+            relaunch ? 1 : 0);
+    return startDetachedUpdateScript(script, QStringLiteral("mac-update"));
+#else
+    Q_UNUSED(relaunch);
+    return false;
 #endif
+}
+
+bool KernelBridge::scheduleUpdateInstall(const QString &mode)
+{
+    const bool immediate = mode == QLatin1String("now");
+    const QString choice = immediate ? QStringLiteral("now")
+                          : mode == QLatin1String("close") ? QStringLiteral("close")
+                                                           : QStringLiteral("next");
+
+    if (m_settingsManager) {
+        m_settingsManager->setGlobalValue(QStringLiteral("update/installMode"), choice);
+        m_settingsManager->sync();
+    }
+
+    if (immediate) {
+        const bool started = installPendingUpdate(true);
+        if (m_settingsManager) {
+            m_settingsManager->setGlobalValue(QStringLiteral("update/installMode"),
+                                              started ? QString()
+                                                      : QStringLiteral("next"));
+            m_settingsManager->sync();
+        }
+        m_updateReady = false;
+        emit updateReadyChanged();
+        if (!started) {
+            mc_error("[Update] immediate install could not be started; "
+                     "it will be applied on the next launch");
+            return false;
+        }
+        mc_info("[Update] restarting to install %s", qPrintable(m_latestVersion));
+        return true;
+    }
+
+    m_updateReady = false;
+    emit updateReadyChanged();
+    mc_info("[Update] install scheduled: %s", qPrintable(choice));
+    return false;
+}
+
+void KernelBridge::dismissUpdateReady()
+{
+    if (m_settingsManager) {
+        m_settingsManager->setGlobalValue(QStringLiteral("update/installMode"),
+                                          QStringLiteral("next"));
+        m_settingsManager->sync();
+    }
+    if (m_updateReady) {
+        m_updateReady = false;
+        emit updateReadyChanged();
+    }
 }
 
 

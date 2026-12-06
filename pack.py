@@ -1396,8 +1396,12 @@ def build_macos(args, version, qt_dir=None, arch_suffix="arm64"):
     else:
         log("WARNING: resources/app.icns missing — Dock icon may not appear")
 
-    # Final .app lives in dist/.
-    final_app = dist / ("Beacon-%s.app" % arch_suffix)
+    # Final .app lives in dist/. The bundle is always called "Beacon.app" (a
+    # Mac user drags this single name into /Applications); only the release
+    # archive carries the architecture suffix. Keeping the arch in the bundle
+    # name also made the updater swap "Beacon-arm64.app" in place of the real
+    # "Beacon.app" when both builds were packaged into one directory.
+    final_app = dist / "Beacon.app"
     if final_app.exists():
         shutil.rmtree(final_app)
     staging_dir = staging / "Beacon.app"

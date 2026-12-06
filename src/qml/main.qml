@@ -619,6 +619,32 @@ ApplicationWindow {
                               + (isCompact ? navBar.height + 8 : 0)
     }
 
+    // After the download: ask when the unpacked update should be installed.
+    // The platform updater must wait for Beacon to exit before replacing the
+    // running files, so "now" closes the window and lets it restart us.
+    UpdateInstallDialog {
+        id: updateInstallDialog
+        // Popup/Dialog expose a writable `visible` (same pattern as
+        // UpdatePopup); there is no assignable `open` property.
+        visible: kernel.updateReady
+        onInstallRequested: function(mode) {
+            var started = kernel.scheduleUpdateInstall(mode)
+            if (mode === "now") {
+                if (started) {
+                    window.close()
+                } else {
+                    toast.kind = "error"
+                    toast.show(I18n.tr("update.installNowFailed"))
+                }
+                return
+            }
+            toast.kind = "success"
+            toast.show(mode === "close"
+                       ? I18n.tr("update.scheduledClose")
+                       : I18n.tr("update.scheduledNext"))
+        }
+    }
+
     // Bottom-right toast notifications (update result, network errors, etc.)
     Toast {
         id: toast
@@ -640,11 +666,11 @@ ApplicationWindow {
         // previously gave no feedback: "already latest" and "check failed".
         function onCheckingUpdateChanged() {
             if (kernel.checkingUpdate) return   // still in flight
-            if (kernel.updateAvailable)
-                return                         // card already announced it
             if (!toastPending)
                 return
             toastPending = false
+            if (kernel.updateAvailable)
+                return                         // card announced it
             if (kernel.updateCheckFailed) {
                 toast.kind = "error"
                 toast.show(I18n.tr("update.networkError"))

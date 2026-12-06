@@ -191,6 +191,7 @@ set(QML_SOURCES
     src/qml/components/SearchDownloadDialog.qml
     src/qml/components/OverlayScrollBar.qml
     src/qml/components/UpdatePopup.qml
+    src/qml/components/UpdateInstallDialog.qml
     src/qml/components/Toast.qml
     src/qml/components/CrashDialog.qml
     src/qml/components/ChangelogDialog.qml

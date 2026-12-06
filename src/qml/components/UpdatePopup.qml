@@ -42,6 +42,18 @@ Popup {
     visible: kernel.updateAvailable && !kernel.updateDownloading && !dismissed
     property bool dismissed: false
 
+    // A finished check republishes "available" even if the user dismissed the
+    // card earlier (manual "check for updates" must bring it back). Reacting
+    // to updateAvailableChanged only avoids resurrecting it while a download
+    // of the same release is in flight.
+    Connections {
+        target: kernel
+        function onUpdateAvailableChanged() {
+            if (kernel.updateAvailable)
+                root.dismissed = false
+        }
+    }
+
     Behavior on opacity { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
     Behavior on scale  { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
     opacity: visible ? 1 : 0

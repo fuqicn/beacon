@@ -22,6 +22,7 @@
 #include <shellapi.h>
 #include <dwmapi.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -87,6 +88,55 @@ static HINSTANCE g_hInst = NULL;
 static HWND g_hWnd = NULL;
 static HWND g_hLabel = NULL;
 static int g_progress_pos = 0;
+
+/* Command-line switches used by the in-app updater:
+     --update-only      extract the embedded payload, then exit without
+                        launching Beacon (install on close / next start).
+     --wait-pid N       wait for process N to exit before touching beacon/,
+                        so the new payload is not swapped while the running
+                        launcher still holds its DLLs open. */
+static int g_update_only = 0;
+static DWORD g_wait_pid = 0;
+
+static void log_msg(const char *fmt, ...);
+
+static void parse_cmdline(LPSTR cmd)
+{
+    if (!cmd) return;
+    char buf[1024];
+    lstrcpynA(buf, cmd, sizeof(buf));
+    char *p = buf;
+    while (*p) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        char *start = p;
+        while (*p && *p != ' ' && *p != '\t') p++;
+        if (*p) *p++ = '\0';
+
+        if (lstrcmpiA(start, "--update-only") == 0
+            || lstrcmpiA(start, "--no-launch") == 0) {
+            g_update_only = 1;
+        } else if (lstrcmpiA(start, "--wait-pid") == 0) {
+            while (*p == ' ' || *p == '\t') p++;
+            g_wait_pid = (DWORD)strtoul(p, NULL, 10);
+            while (*p && *p != ' ' && *p != '\t') p++;
+        }
+    }
+}
+
+static void wait_for_pid(DWORD pid, int timeout_ms)
+{
+    if (!pid) return;
+    HANDLE hProc = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!hProc) {
+        log_msg("Cannot open PID %lu for waiting, error=%lu", pid, GetLastError());
+        return;
+    }
+    log_msg("Waiting for PID %lu to exit", pid);
+    WaitForSingleObject(hProc, (DWORD)timeout_ms);
+    CloseHandle(hProc);
+    log_msg("PID %lu wait finished", pid);
+}
 
 /* Phase drives a single 0..100 sweep (extract caps at 90, launch 90->98,
    window-found jumps to 100). It never resets, so it never loops. */
@@ -441,7 +491,14 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
     (void)hInst; (void)hPrev; (void)nShow;
 
     init_lang();
-    log_msg("BeaconLauncher started");
+    parse_cmdline(lpCmdLine);
+    log_msg("BeaconLauncher started%s%s",
+            g_update_only ? " (update-only)" : "",
+            g_wait_pid ? " (waiting for parent)" : "");
+
+    /* The updater spawned by a running Beacon must not touch beacon/ while
+       that process is still alive: Windows locks the loaded EXEs/DLLs. */
+    wait_for_pid(g_wait_pid, 120000);
 
     char cwd[MAX_PATH];
     GetCurrentDirectoryA(MAX_PATH, cwd);
@@ -600,6 +657,15 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
         set_label(L_INIT);
         g_phase = PHASE_LAUNCH;
         set_progress(90);
+    }
+
+    /* Update-only mode: the payload is now current, but the caller asked for
+       an install without starting Beacon (the in-app "install on close" or
+       "install on next start" choice, or a restart performed by a helper). */
+    if (g_update_only) {
+        log_msg("Update-only mode: payload updated, not launching Beacon");
+        if (g_hWnd) DestroyWindow(g_hWnd);
+        return 0;
     }
 
     /* Verify Beacon.exe exists */

@@ -1821,149 +1821,17 @@ return 0;
     KernelBridge::setLauncherDir(resolveLauncherDir());
     KernelBridge::initialize("zh", resolveLauncherDir() + "/.minecraft");
 
-    // Pre-launch update check (Linux: install pending package; macOS: swap .app;
-    // Windows/macOS GUI: triggered from QML once the UI is ready).
-#ifdef Q_OS_LINUX
-    {
-        // The updater extracts the release zip into .update_pkg/, keeping the
-        // distro package's real extension (dpkg/rpm/pacman dispatch depends on
-        // it). Scan for the payload instead of expecting a fixed filename.
-        const QString pkgDir = resolveLauncherDir() + "/.update_pkg";
-        QString pkgPath;
-        {
-            const QDir d(pkgDir);
-            const QStringList names = d.entryList(QDir::Files | QDir::NoDotAndDotDot);
-            for (const QString &name : names) {
-                if (name.endsWith(".deb") || name.endsWith(".rpm")
-                    || name.endsWith(".pkg.tar.zst")) {
-                    pkgPath = d.filePath(name);
-                    break;
-                }
-            }
-        }
-        if (!pkgPath.isEmpty()) {
-            QString curVer = KernelBridge::instance()->readVersion();
-            QString pkgVer;
-            // Try dpkg-deb to extract version
-            QProcess dpkgProc;
-            dpkgProc.start("dpkg-deb", QStringList() << "--info" << pkgPath);
-            if (dpkgProc.waitForFinished(3000)) {
-                QByteArray info = dpkgProc.readAllStandardOutput();
-                QRegularExpression re("Version:\\s*(.+)\\n");
-                QRegularExpressionMatch m = re.match(info);
-                if (m.hasMatch()) pkgVer = m.captured(1).trimmed();
-            }
-            // Fallback to rpm
-            if (pkgVer.isEmpty()) {
-                QProcess rpmProc;
-                rpmProc.start("rpm", QStringList() << "--query" << "--package" << pkgPath
-                              << "--queryformat" << "%{VERSION}");
-                if (rpmProc.waitForFinished(3000))
-                    pkgVer = rpmProc.readAllStandardOutput().trimmed();
-            }
-            // Fallback to arch: extract .PKGINFO from tar
-            if (pkgVer.isEmpty() && pkgPath.endsWith(".pkg.tar.zst")) {
-                QProcess tarProc;
-                tarProc.start("tar", QStringList() << "-xOf" << pkgPath
-                              << "--wildcards" << "*.PKGINFO");
-                if (tarProc.waitForFinished(3000)) {
-                    QByteArray info = tarProc.readAllStandardOutput();
-                    QRegularExpression re("^pkgver\\s*=\\s*(.+)",
-                                          QRegularExpression::MultilineOption);
-                    QRegularExpressionMatch m = re.match(info);
-                    if (m.hasMatch()) pkgVer = m.captured(1).trimmed();
-                }
-            }
-            // Only install a package whose version we could read and which
-            // differs from the running build. An unreadable package is corrupt
-            // (or from an unsupported format), so drop it instead of prompting
-            // for a password on every launch.
-            if (!pkgVer.isEmpty() && pkgVer != curVer) {
-                mc_info("[Update] new package %s found, installing via pkexec", pkgVer.toUtf8().constData());
-                // Detect distro family and use the appropriate package manager.
-                // pkexec provides a password prompt via polkit on all modern desktops.
-                QString cmd;
-                QStringList args;
-                if (pkgPath.endsWith(".deb")) {
-                    cmd = "pkexec";
-                    args << "dpkg" << "-i" << pkgPath;
-                } else if (pkgPath.endsWith(".rpm")) {
-                    // Try dnf first (Fedora/RHEL), fall back to zypper (openSUSE).
-                    if (QFile::exists("/usr/bin/dnf")) {
-                        cmd = "pkexec"; args << "dnf" << "install" << "-y" << pkgPath;
-                    } else if (QFile::exists("/usr/bin/zypper")) {
-                        cmd = "pkexec"; args << "zypper" << "install" << "-y" << "--force" << pkgPath;
-                    } else {
-                        cmd = "pkexec"; args << "rpm" << "-Uvh" << pkgPath;
-                    }
-                } else if (pkgPath.endsWith(".pkg.tar.zst")) {
-                    cmd = "pkexec";
-                    args << "pacman" << "-U" << "--noconfirm" << pkgPath;
-                }
-                if (!cmd.isEmpty()) {
-                    QProcess::startDetached(cmd, args);
-                    mc_info("[Update] scheduled %s install, exiting current process", qPrintable(cmd));
-                    // Delay briefly so the user sees the confirmation dialog before exit.
-                    QThread::msleep(500);
-                    std::_Exit(0);
-                }
-            }
-            if (!pkgPath.isEmpty()) {
-                QDir(pkgDir).removeRecursively();
-                mc_info("[Update] removed stale package");
-            }
-        }
+    // Apply a downloaded update before the UI starts. The payload directory
+    // (Linux .update_pkg/, macOS .update_app/) or the Windows update marker is
+    // the pending state; installPendingUpdate() validates the release version,
+    // drops stale payloads and starts the platform updater. It waits for this
+    // process to exit, then installs and relaunches Beacon.
+    if (KernelBridge::instance()->installPendingUpdate(true)) {
+        mc_info("[Update] pending update installer started, exiting");
+        // Give the detached helper a moment to get past the process check.
+        QThread::msleep(500);
+        std::_Exit(0);
     }
-#elif defined(Q_OS_MAC)
-    {
-        const QString appPath = resolveLauncherDir() + "/.update_app";
-        if (QFileInfo(appPath).isDir()) {
-            QString curVer = KernelBridge::instance()->readVersion();
-            // Extract bundle version from Info.plist.
-            const QString plistPath = appPath + "/Contents/Info.plist";
-            QString newVer;
-            if (QFileInfo::exists(plistPath)) {
-                QProcess plutil;
-                plutil.start("plutil", QStringList() << "-extract"
-                             << "CFBundleShortVersionString" << "-o" << "-" << plistPath);
-                plutil.waitForFinished(2000);
-                newVer = QString::fromUtf8(plutil.readAllStandardOutput()).trimmed();
-            }
-            if (!newVer.isEmpty() && newVer != curVer) {
-                mc_info("[Update] new app found (%s), spawning sidecar to replace", qPrintable(newVer));
-                // Spawn a detached process that waits for the current app to exit,
-                // then swaps the bundle and relaunches. This avoids file-lock issues
-                // since the running app holds the old .app directory open.
-                // applicationDirPath() is <bundle>/Contents/MacOS, so the bundle
-                // itself is two levels up.
-                QString bundlePath = QFileInfo(
-                    QCoreApplication::applicationDirPath()
-                    + QStringLiteral("/../..")).canonicalFilePath();
-                if (bundlePath.isEmpty())
-                    bundlePath = QDir::cleanPath(
-                        QCoreApplication::applicationDirPath() + QStringLiteral("/../.."));
-                const QString script = QStringLiteral(
-                    "while kill -0 %1 2>/dev/null; do sleep 0.2; done; "
-                    "rm -rf '%2' && mv '%3' '%2' && open '%2'"
-                ).arg(QCoreApplication::applicationPid())
-                 .arg(bundlePath)
-                 .arg(appPath);
-                QProcess::startDetached("/bin/sh", QStringList() << "-c" << script);
-                mc_info("[Update] sidecar spawned, exiting current process");
-                QThread::msleep(500);
-                std::_Exit(0);
-            }
-            // Stale app bundle — clean it up.
-            if (QFileInfo::exists(appPath)) {
-                QDir(appPath).removeRecursively();
-                mc_info("[Update] removed stale .update_app");
-            }
-        }
-    }
-#else
-    // Windows: the update check is triggered from QML once the UI is ready,
-    // gated by the user's auto-update setting.
-#endif
 
     // A crash during installPack can leave the mrpack download / extraction
     // temp dirs behind; sweep them at startup so the next install starts from a

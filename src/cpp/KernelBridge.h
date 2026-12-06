@@ -142,7 +142,18 @@ Q_INVOKABLE void setLanguage(const QString &lang);
     // Race GitHub vs Gitee release APIs, pick the lower-latency source.
     Q_INVOKABLE void checkForUpdate();
     Q_INVOKABLE void downloadUpdate();
-    Q_INVOKABLE void installPendingUpdate();   // Linux: pkexec install; macOS: spawn sidecar
+    // Apply a downloaded update. Returns true when an updater was started and
+    // the caller must exit immediately. With relaunch=false the platform
+    // updater only installs (Windows: --update-only; Linux/macOS: no relaunch).
+    Q_INVOKABLE bool installPendingUpdate(bool relaunch = true);
+    // After the download finishes the user picks when to install:
+    //   "now"   -> install + restart immediately (returns true: close window)
+    //   "close" -> install when Beacon exits
+    //   "next"  -> install on the next launch
+    Q_INVOKABLE bool scheduleUpdateInstall(const QString &mode);
+    // Close the install prompt without scheduling (payload stays and installs
+    // on the next launch).
+    Q_INVOKABLE void dismissUpdateReady();
     Q_INVOKABLE void cancelUpdate();          // dismiss the prompt
     Q_INVOKABLE void cancelUpdateDownload();  // abort transfer + delete temp file
     Q_INVOKABLE void addChangeLogEntry(const QString &entry);
@@ -168,9 +179,13 @@ public:
     Q_PROPERTY(qint64 updateReceived READ updateReceived NOTIFY updateStatsChanged)
     Q_PROPERTY(qint64 updateTotal READ updateTotal NOTIFY updateStatsChanged)
     Q_PROPERTY(qint64 updateSpeedBytes READ updateSpeedBytes NOTIFY updateStatsChanged)
+    // True once a downloaded update has been unpacked and is waiting for the
+    // user to choose when it should be installed (drives UpdateInstallDialog).
+    Q_PROPERTY(bool updateReady READ updateReady NOTIFY updateReadyChanged)
     bool updateAvailable() const { return m_updateAvailable; }
     bool checkingUpdate() const { return m_checkingUpdate; }
     bool updateCheckFailed() const { return m_updateCheckFailed; }
+    bool updateReady() const { return m_updateReady; }
     QString latestVersion() const { return m_latestVersion; }
     bool updateDownloading() const { return m_updateDownloading; }
     qreal updateProgress() const { return m_updateProgress; }
@@ -262,6 +277,7 @@ signals:
     void changeLogChanged();
     void showChangelogChanged();
     void updateStatsChanged();
+    void updateReadyChanged();
     // Emitted once per abnormal game exit with a structured, parsed diagnosis
     // (title/detail/category/exception/suspected mod/...). The QML crash dialog
     // listens to this to inform the player.
@@ -317,6 +333,8 @@ private:
     bool m_updateAvailable = false;
     bool m_checkingUpdate = false;
     bool m_updateCheckFailed = false;
+    // Download finished and unpacked; waiting for the install-time choice.
+    bool m_updateReady = false;
     QString m_latestVersion;
     QStringList m_changeLog;
     // Pending "what's new" dialog (first launch after an update).

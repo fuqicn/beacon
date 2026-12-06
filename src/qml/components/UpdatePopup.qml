@@ -28,8 +28,11 @@ Popup {
     modal: false
     closePolicy: Popup.NoAutoClose
     focus: false
-    padding: 0
     width: 340
+    // The style's implicit Popup padding is not always 0 (FluentWinUI3 and the
+    // Windows style use 16), so set it explicitly. The contentItem below is a
+    // layout: Popup sizes itself from the layout's implicit height + padding.
+    padding: 16
 
     parent: Overlay.overlay
     property real bottomGap: 24
@@ -51,9 +54,12 @@ Popup {
         border.width: 1
     }
 
-    ColumnLayout {
-        anchors.fill: parent
-        anchors.margins: 16
+    // Assign the layout as the popup's contentItem (instead of a plain child
+    // anchored to the content area). Popup derives its height from the
+    // contentItem's implicit height; with anchors.fill + margins the layout
+    // was sized to (implicit height - 2 * margin), squeezing/clipping the rows.
+    contentItem: ColumnLayout {
+        id: contentColumn
         spacing: 10
 
         // Header: download icon + title + close button
@@ -77,28 +83,40 @@ Popup {
                 elide: Text.ElideRight
             }
 
-            Button {
+            // Plain item instead of a Button: native Qt Quick Controls styles
+            // (FluentWinUI3 / Windows) ignore `contentItem` and `background`
+            // customisation, which left this control blank with the default
+            // chrome. A MouseArea keeps the icon and hover state consistent
+            // across every style.
+            Item {
                 id: closeBtn
-                flat: true
                 implicitWidth: 28
                 implicitHeight: 28
-                padding: 0
                 Layout.alignment: Qt.AlignVCenter
-                onClicked: root.dismissed = true
 
-                contentItem: AppIcon {
-                    iconName: "xmark"
-                    iconSize: 14
-                }
-
-                background: Rectangle {
+                Rectangle {
+                    anchors.fill: parent
                     radius: Theme.shapeSmall
-                    color: closeBtn.hovered || closeBtn.pressed
+                    color: closeMa.containsMouse || closeMa.pressed
                            ? Theme.hoverOverlay
                            : "transparent"
                 }
 
-                ToolTip.visible: closeBtn.hovered
+                AppIcon {
+                    anchors.centerIn: parent
+                    iconName: "xmark"
+                    iconSize: 14
+                }
+
+                MouseArea {
+                    id: closeMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.dismissed = true
+                }
+
+                ToolTip.visible: closeMa.containsMouse
                 ToolTip.delay: 500
                 ToolTip.text: I18n.tr("update.later")
             }
@@ -117,12 +135,13 @@ Popup {
         // Action row: right-aligned buttons
         RowLayout {
             Layout.fillWidth: true
-            spacing: 8
-
-            Item { Layout.fillWidth: true }
+            Layout.alignment: Qt.AlignRight
+            spacing: 12
 
             Button {
                 text: I18n.tr("update.cancel")
+                Layout.fillWidth: false
+                Layout.preferredWidth: 80
                 onClicked: {
                     kernel.cancelUpdate()
                     root.dismissed = true
@@ -132,6 +151,8 @@ Popup {
             Button {
                 text: I18n.tr("update.download")
                 highlighted: true
+                Layout.fillWidth: false
+                Layout.preferredWidth: 120
                 onClicked: {
                     root.dismissed = true
                     kernel.downloadUpdate()

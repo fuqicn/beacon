@@ -623,8 +623,11 @@ ApplicationWindow {
     Toast {
         id: toast
         x: parent.width - width - 24
-        y: updatePopup.bottomGap
-          + (updatePopup.visible ? updatePopup.height + 12 : 0)
+        // Anchor to the bottom edge; when the update prompt is open, stack
+        // just above it instead of reusing its bottom gap as a top offset
+        // (which used to put the toast near the top-right corner).
+        y: parent.height - height - updatePopup.bottomGap
+          - (updatePopup.visible ? updatePopup.height + 12 : 0)
         z: 10
     }
 

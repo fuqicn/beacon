@@ -76,7 +76,6 @@
 #include <QJsonArray>
 #include <QUrl>
 #include <QRegularExpression>
-#include <QVersionNumber>
 #include <mc_log.h>
 #include <mc_i18n.h>
 #include <mc_path.h>
@@ -589,18 +588,6 @@ static QNetworkReply *probeRelease(QNetworkAccessManager *nam, const QString &ap
     return nam->get(req);
 }
 
-// Only offer a genuine upgrade. The release API can lag behind the version the
-// user is running (e.g. a locally built 1.0.4 while the latest tag is 1.0.3),
-// and a plain "!=" comparison used to offer that older tag as an update.
-static bool isNewerVersion(const QString &candidate, const QString &current)
-{
-    const QVersionNumber a = QVersionNumber::fromString(candidate);
-    const QVersionNumber b = QVersionNumber::fromString(current);
-    if (a.isNull() || b.isNull())
-        return !candidate.isEmpty() && candidate != current;
-    return QVersionNumber::compare(a, b) > 0;
-}
-
 void KernelBridge::checkForUpdate()
 {
     if (m_checkingUpdate) return;
@@ -644,7 +631,7 @@ void KernelBridge::checkForUpdate()
                 ver = ver.mid(1);
             if (ver.startsWith(QLatin1String("-")))
                 ver = ver.mid(1);
-            if (isNewerVersion(ver, curVer)) {
+            if (!ver.isEmpty() && ver != curVer) {
                 m_latestVersion = ver;
                 m_updateAvailable = true;
                 m_updateCheckFailed = false;
@@ -654,9 +641,9 @@ void KernelBridge::checkForUpdate()
                 mc_info("[Update] new release %s (source=%s)",
                         qPrintable(ver), qPrintable(m_updateSource));
             } else {
-                // No newer release: the check itself succeeded, just nothing
-                // to offer. Clear a previously offered update in case the
-                // release list changed or this is a newer local build.
+                // Same version: the check itself succeeded, nothing to offer.
+                // Clear a previously offered update in case the release list
+                // changed between checks.
                 if (m_updateAvailable) {
                     m_updateAvailable = false;
                     emit updateAvailableChanged();

@@ -5,6 +5,7 @@ cmake_minimum_required(VERSION 3.16)
 # 使用该部署目标；CI 使用的 Qt 6.8.3 官方二进制同样以 macOS 12 为下限。
 if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment target")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET_MAX "27.0" CACHE STRING "Maximum macOS deployment target")
 endif()
 
 project(Beacon VERSION 1.0.4 LANGUAGES CXX)

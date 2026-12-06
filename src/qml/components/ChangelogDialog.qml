@@ -104,6 +104,17 @@ Popup {
                 I18n.tr("changelog.section.themestyle.item2"),
                 I18n.tr("changelog.section.themestyle.item3")
             ]
+        },
+        {
+            title: I18n.tr("changelog.section.update.title"),
+            items: [
+                I18n.tr("changelog.section.update.item1"),
+                I18n.tr("changelog.section.update.item2"),
+                I18n.tr("changelog.section.update.item3"),
+                I18n.tr("changelog.section.update.item4"),
+                I18n.tr("changelog.section.update.item5"),
+                I18n.tr("changelog.section.update.item6")
+            ]
         }
     ]
 

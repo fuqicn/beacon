@@ -440,5 +440,12 @@
   "changelog.section.themestyle.title": "Theme & icons",
   "changelog.section.themestyle.item1": "Sun/moon theme toggle buttons now render as proper SVG icons instead of Unicode characters — no more jagged edges on zoom.",
   "changelog.section.themestyle.item2": "Removed unused icon assets (home, star, play, wrench, folder, magnifying-glass, etc.) to reduce bundle size.",
-  "changelog.section.themestyle.item3": "Fixed sidebar text not responding to light/dark theme switch by switching from palette.text to Theme.onSurface."
+  "changelog.section.themestyle.item3": "Fixed sidebar text not responding to light/dark theme switch by switching from palette.text to Theme.onSurface.",
+  "changelog.section.update.title": "Updates & Fixes",
+  "changelog.section.update.item1": "Added resolution mode settings (Default/Fullscreen/Custom) with support for instance-level resolution configuration.",
+  "changelog.section.update.item2": "Optimized update installation process with three installation modes (Now/On Close/On Next Launch), improving user experience.",
+  "changelog.section.update.item3": "Fixed macOS build errors and accidental language file truncation issues, ensuring translation functionality works properly.",
+  "changelog.section.update.item4": "Fixed kill button not updating immediately when Minecraft exits, improving responsiveness.",
+  "changelog.section.update.item5": "Fixed macOS default fullscreen issue, ensuring the launcher correctly handles fullscreen settings.",
+  "changelog.section.update.item6": "Optimized update check mechanism, fixed the incorrect 'already up to date' toast on manual checks."
 }

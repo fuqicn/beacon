@@ -5,16 +5,21 @@
 A cross-platform Minecraft launcher built with Qt 6 Quick/QML, powered by the
 [minecraft-launcher-kernel](third_party/minecraft-launcher-kernel) engine.
 
+![Beacon Launcher](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/main.png)
+![Download Page](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/download.png)
+![Settings Page](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/settings.png)
+
 ## Features
 
-- Full Minecraft launch pipeline (version resolution, asset/library download)
-- Mod loader installation (Fabric, Forge, NeoForge)
-- Microsoft account authentication (MSA)
-- Mod / modpack search and download
-- Java runtime management and auto-download
-- Instance management with per-instance settings
-- System-following theme
-- Automatic update on Windows / Linux / macOS
+- 🎮 **Full Minecraft launch pipeline** (version resolution, asset/library download)
+- 📦 **Mod loader installation** (Fabric, Forge, NeoForge)
+- 🔐 **Microsoft account authentication** (MSA)
+- 🔍 **Mod / modpack search and download** with support for Modrinth and CurseForge
+- ☕ **Java runtime management** and auto-download
+- 🏠 **Instance management** with per-instance settings
+- 🎨 **System-following theme** with smooth animations
+- 🔄 **Automatic update** on Windows / Linux / macOS
+- 🌐 **Multi-language support** (Chinese, English, Japanese, French)
 
 ## Supported Platforms
 
@@ -25,7 +30,7 @@ A cross-platform Minecraft launcher built with Qt 6 Quick/QML, powered by the
 | Linux (rpm) | Fedora 40 | — | x86_64, aarch64 | Fedora 39 and below are **not supported** (lack Qt 6.8). RHEL / CentOS require manual compilation. |
 | Linux (arch) | Arch Linux | — | x86_64, aarch64 | Rolling release; always has Qt 6.x |
 | Linux (tar.gz) | Any glibc ≥ 2.31 | — | x86_64, aarch64 | Universal fallback; run `./Beacon` directly |
-| macOS | 14 | — | ARM64 (native), x86_64 | macOS 11 and below **not supported** — Qt 6.8.3 requires macOS 13+ |
+| macOS | 12 | 27 | ARM64 (native), x86_64 | macOS 11 and below **not supported** — Qt 6.8.3 requires macOS 12+ |
 
 ### Qt 6 version notes
 
@@ -52,6 +57,55 @@ All Minecraft assets, libraries, and Java downloads route through mirrors define
 
 The launcher probes all mirrors at startup and picks the fastest. You can change
 the source in **Settings → Downloads → Source**.
+
+## User Interface
+
+### Main Screen
+![Main Screen](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/main.png)
+
+The main screen provides easy access to all your Minecraft instances, with quick launch options and instance management.
+
+### Download Page
+![Download Page](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/download.png)
+
+Browse and download mods, modpacks, resource packs, and shaders from Modrinth and CurseForge with advanced filtering options.
+
+### Settings Page
+![Settings Page](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/settings.png)
+
+Customize your launcher experience with detailed settings for Java, game launch, downloads, and appearance.
+
+## Key Features
+
+### 1. Instance Management
+- Create and manage multiple Minecraft instances
+- Each instance can have its own settings, Java version, and mods
+- Support for different Minecraft versions and mod loaders
+
+### 2. Mod & Modpack Support
+- Search and download mods from Modrinth and CurseForge
+- Install popular modpacks with one click
+- Automatic dependency resolution
+
+### 3. Java Management
+- Automatic Java detection and download
+- Support for custom Java paths
+- Memory allocation optimization based on system resources
+
+### 4. Resource Management
+- Shader packs, resource packs, and data packs support
+- Automatic installation to correct directories
+- Preview and management of installed resources
+
+### 5. Update System
+- Automatic updates with user-controlled installation timing
+- Support for three installation modes: immediate, on close, or next launch
+- Cross-platform update mechanism
+
+### 6. Crash Diagnostics
+- Automatic crash report analysis
+- Intelligent identification of common issues (memory, Java version, mod conflicts)
+- Easy access to logs and diagnostic information
 
 ## Build
 
@@ -152,3 +206,7 @@ licensed under the MIT License. See [NOTICE](NOTICE) and
 - opencode
 - deepseek
 - agnes
+
+## Screenshots
+
+For more screenshots and demonstrations, please visit our [GitHub repository](https://github.com/fuqicn/beacon).

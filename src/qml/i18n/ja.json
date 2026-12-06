@@ -440,5 +440,12 @@
   "changelog.section.themestyle.title": "テーマとアイコンの改善",
   "changelog.section.themestyle.item1": "太陽/月亮的テーマ切替ボタンの文字から実際のSVGアイコンに変更——ズーム時のジャギーが解消されました。",
   "changelog.section.themestyle.item2": "未使用のアイコンアセット（home、star、play、wrench、folder、magnifying-glassなど）を削除し、バンドルサイズを削減。",
-  "changelog.section.themestyle.item3": "サイドバーテキストがライト/ダークテーマの切替に応じなかった問題を修正し、palette.textからTheme.onSurfaceへ移行。"
+  "changelog.section.themestyle.item3": "サイドバーテキストがライト/ダークテーマの切替に応じなかった問題を修正し、palette.textからTheme.onSurfaceへ移行。",
+  "changelog.section.update.title": "更新と修正",
+  "changelog.section.update.item1": "解像度モード設定（デフォルト/フルスクリーン/カスタム）を追加し、インスタンスレベルの解像度設定をサポート。",
+  "changelog.section.update.item2": "更新インストールプロセスを最適化し、3つのインストールモード（今すぐ/終了時/次回起動）でユーザー体験を向上。",
+  "changelog.section.update.item3": "macOSのビルドエラーと言語ファイルの誤った切り捨て問題を修正し、翻訳機能が正常に動作するように保証。",
+  "changelog.section.update.item4": "Minecraft終了後にkillボタンが即座に更新されない問題を修正し、応答性を向上。",
+  "changelog.section.update.item5": "macOSのデフォルトフルスクリーン問題を修正し、ランチャーが正しくフルスクリーン設定を処理するように保証。",
+  "changelog.section.update.item6": "更新チェックメカニズムを最適化し、手動チェック時に'最新'の誤ったトーストを修正。"
 }

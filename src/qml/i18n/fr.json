@@ -440,5 +440,12 @@
   "changelog.section.themestyle.title": "Thème et icônes",
   "changelog.section.themestyle.item1": "Les boutons de bascule thème soleil/lune affichent désormais de véritables icônes SVG au lieu de caractères Unicode — plus de contours dentelés.",
   "changelog.section.themestyle.item2": "Suppression des ressources d'icônes inutilisées (home, star, play, wrench, folder, magnifying-glass, etc.) pour réduire la taille du bundle.",
-  "changelog.section.themestyle.item3": "Correction du texte de la barre latérale qui ne répondait pas au changement de thème clair/sombre en passant de palette.text à Theme.onSurface."
+  "changelog.section.themestyle.item3": "Correction du texte de la barre latérale qui ne répondait pas au changement de thème clair/sombre en passant de palette.text à Theme.onSurface.",
+  "changelog.section.update.title": "Mises à jour et corrections",
+  "changelog.section.update.item1": "Ajout des paramètres de mode de résolution (Défaut/Plein écran/Personnalisé) avec prise en charge de la configuration de résolution au niveau de l'instance.",
+  "changelog.section.update.item2": "Optimisation du processus d'installation des mises à jour avec trois modes d'installation (Maintenant/À la fermeture/Au prochain lancement), amélioration de l'expérience utilisateur.",
+  "changelog.section.update.item3": "Correction des erreurs de build macOS et du problème de troncature accidentelle des fichiers de langue, garantissant le bon fonctionnement de la fonctionnalité de traduction.",
+  "changelog.section.update.item4": "Correction du bouton de suppression qui ne se mettait pas à jour immédiatement lorsque Minecraft se fermait, amélioration de la réactivité.",
+  "changelog.section.update.item5": "Correction du problème de plein écran par défaut sur macOS, garantissant que le lanceur gère correctement les paramètres de plein écran.",
+  "changelog.section.update.item6": "Optimisation du mécanisme de vérification des mises à jour, correction du toast incorrect 'déjà à jour' lors des vérifications manuelles."
 }

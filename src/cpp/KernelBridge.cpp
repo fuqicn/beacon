@@ -2763,7 +2763,7 @@ void KernelBridge::launchGame(int memory)
         
         // On macOS, some versions default to fullscreen, so ensure we respect the setting
         #ifdef Q_OS_MACOS
-        if (fullscreen && m_settingsManager->value("launch/resolutionMode", 0).toInt() !== 1) {
+        if (fullscreen && m_settingsManager->value("launch/resolutionMode", 0).toInt() != 1) {
             // If in custom mode but fullscreen is true, check if it's the default
             // This prevents macOS from forcing fullscreen when not explicitly requested
             fullscreen = false;

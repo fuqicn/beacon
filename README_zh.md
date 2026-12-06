@@ -4,16 +4,21 @@
 
 一个基于 Qt 6 Quick/QML 构建的跨平台 Minecraft 启动器，由 [minecraft-launcher-kernel](third_party/minecraft-launcher-kernel) 引擎驱动。
 
+![Beacon 启动器](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/main.png)
+![下载页面](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/download.png)
+![设置页面](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/settings.png)
+
 ## 功能特性
 
-- 完整的 Minecraft 启动流程（版本解析、资源/库下载）
-- Mod 加载器安装（Fabric、Forge、NeoForge）
-- Microsoft 账户认证（MSA）
-- Mod / 整合包搜索与下载
-- Java 运行时管理与自动下载
-- 实例管理，支持每个实例独立设置
-- 跟随系统主题
-- Windows / Linux / macOS 自动更新
+- 🎮 **完整的 Minecraft 启动流程**（版本解析、资源/库下载）
+- 📦 **Mod 加载器安装**（Fabric、Forge、NeoForge）
+- 🔐 **Microsoft 账户认证**（MSA）
+- 🔍 **Mod / 整合包搜索与下载**，支持 Modrinth 和 CurseForge
+- ☕ **Java 运行时管理与自动下载**
+- 🏠 **实例管理**，支持每个实例独立设置
+- 🎨 **跟随系统主题**，带有流畅动画
+- 🔄 **Windows / Linux / macOS 自动更新**
+- 🌐 **多语言支持**（中文、英文、日文、法文）
 
 ## 支持平台
 
@@ -24,7 +29,7 @@
 | Linux (rpm) | Fedora 40 | — | x86_64、aarch64 | **不支持** Fedora 39 及以下版本（缺少 Qt 6.8）。RHEL / CentOS 需要手动编译。 |
 | Linux (arch) | Arch Linux | — | x86_64、aarch64 | 滚动更新；始终拥有 Qt 6.x |
 | Linux (tar.gz) | 任意 glibc ≥ 2.31 | — | x86_64、aarch64 | 通用备用方案；直接运行 `./Beacon` |
-| macOS | 14 | — | ARM64（原生）、x86_64 | **不支持** macOS 13 及以下版本 — Qt 6.8.3 要求 macOS 13+ |
+| macOS | 12 | 27 | ARM64（原生）、x86_64 | **不支持** macOS 11 及以下版本 — Qt 6.8.3 要求 macOS 12+ |
 
 ### Qt 6 版本说明
 
@@ -34,6 +39,7 @@
 | Ubuntu 25.10 (kinetic) | 6.8.3 |
 | Ubuntu 26.04 LTS (lunar) | 6.10.2 |
 | Fedora 40 | 6.8.2 |
+| Fedora 41 | 6.8.x+ |
 | Arch Linux | 滚动更新（最新版） |
 
 ## 下载镜像
@@ -48,6 +54,55 @@
 | adoptium（备用） | — | — | OpenJDK 二进制文件 |
 
 启动器会在启动时探测所有镜像并选择最快的。您可以在 **设置 → 下载 → 源** 中更改来源。
+
+## 用户界面
+
+### 主界面
+![主界面](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/main.png)
+
+主界面提供对所有 Minecraft 实例的便捷访问，包含快速启动选项和实例管理功能。
+
+### 下载页面
+![下载页面](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/download.png)
+
+从 Modrinth 和 CurseForge 浏览并下载模组、整合包、资源包和光影包，支持高级筛选选项。
+
+### 设置页面
+![设置页面](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/settings.png)
+
+通过详细的 Java、游戏启动、下载和外观设置来自定义您的启动器体验。
+
+## 核心功能
+
+### 1. 实例管理
+- 创建和管理多个 Minecraft 实例
+- 每个实例可以有自己的设置、Java 版本和模组
+- 支持不同的 Minecraft 版本和模组加载器
+
+### 2. 模组与整合包支持
+- 从 Modrinth 和 CurseForge 搜索和下载模组
+- 一键安装热门整合包
+- 自动依赖解析
+
+### 3. Java 管理
+- 自动 Java 检测和下载
+- 支持自定义 Java 路径
+- 基于系统资源的内存分配优化
+
+### 4. 资源管理
+- 支持光影包、资源包和数据包
+- 自动安装到正确的目录
+- 预览和管理已安装的资源
+
+### 5. 更新系统
+- 自动更新，用户控制安装时机
+- 支持三种安装模式：立即、关闭时或下次启动
+- 跨平台更新机制
+
+### 6. 崩溃诊断
+- 自动崩溃报告分析
+- 智能识别常见问题（内存、Java 版本、模组冲突）
+- 轻松访问日志和诊断信息
 
 ## 构建
 
@@ -139,3 +194,7 @@ ARM64 版本附带自己的 MSVC C++ 运行时（vcruntime、msvcp），无需�
 - opencode
 - deepseek
 - agnes
+
+## 截图
+
+更多截图和演示视频，请访问我们的 [GitHub 仓库](https://github.com/fuqicn/beacon)。

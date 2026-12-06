@@ -723,6 +723,11 @@ ApplicationWindow {
             kernel.setMinecraftRunning(false)
             refreshMcRunning()
         }
+        function onLaunchCompleted(exitCode) {
+            // If game exits, ensure we update the running state regardless of exit code
+            kernel.setMinecraftRunning(false)
+            refreshMcRunning()
+        }
     }
 
     Connections {

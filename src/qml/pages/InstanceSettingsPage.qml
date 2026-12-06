@@ -340,16 +340,16 @@ Item {
                 }
             }
 
-            // Resolution + fullscreen
+            // Resolution mode + fullscreen
             Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: resInner.implicitHeight + 32
+                implicitHeight: modeInner.implicitHeight + 32
                 radius: Theme.shapeMedium
-                color: resHover.hovered ? Qt.alpha(Theme.primary, 0.08) : Theme.surfaceContainer
-                HoverHandler { id: resHover }
+                color: modeHover.hovered ? Qt.alpha(Theme.primary, 0.08) : Theme.surfaceContainer
+                HoverHandler { id: modeHover }
 
                 ColumnLayout {
-                    id: resInner
+                    id: modeInner
                     anchors.fill: parent
                     anchors.margins: 16
                     spacing: 12
@@ -357,6 +357,47 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 12
+
+                        ColumnLayout {
+                            spacing: 2
+                            Text {
+                                text: I18n.tr("instance.resolutionMode")
+                                font.pixelSize: 14
+                                color: palette.text
+                            }
+                            Text {
+                                text: I18n.tr("instance.resolutionModeDesc")
+                                font.pixelSize: 11
+                                color: palette.placeholderText
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        ComboBox {
+                            id: modeCombo
+                            Layout.preferredWidth: 120
+                            model: [
+                                I18n.tr("instance.default"),
+                                I18n.tr("instance.fullscreenMode"),
+                                I18n.tr("instance.customMode")
+                            ]
+                            currentIndex: root.readInstanceSetting("launch/resolutionMode", 0)
+                            onActivated: {
+                                root.writeInstanceSetting("launch/resolutionMode", currentIndex)
+                                // When switching to fullscreen mode, enable fullscreen
+                                if (currentIndex === 1) {
+                                    fsSwitch.checked = true
+                                    root.writeInstanceSetting("launch/fullscreen", true)
+                                }
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        visible: modeCombo.currentIndex === 2  // Only show custom options when in custom mode
 
                         ColumnLayout {
                             spacing: 2

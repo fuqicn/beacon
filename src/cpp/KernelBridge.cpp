@@ -669,7 +669,20 @@ void KernelBridge::cancelUpdateDownload()
     // staging directory underneath ditto only corrupts the extraction.
     if (!m_updateExtracting) {
         removeUpdateTarget(m_updatePartPath);
-        removeUpdateTarget(m_updateDestPath);
+        // Only remove the update payload if it's not in progress; otherwise
+        // we risk deleting the entire .update_pkg/.update_app directory that
+        // might contain user files (e.g. a partially extracted package).
+        if (m_updateDestPath.contains(QStringLiteral(".update_pkg"))
+            || m_updateDestPath.contains(QStringLiteral(".update_app"))) {
+            // Linux/macOS: remove the payload directory but not its parent.
+            const QString payload = m_updateDestPath;
+            if (payload.endsWith(QStringLiteral(".update_pkg")))
+                QDir(payload).removeRecursively();
+            else if (payload.endsWith(QStringLiteral(".update_app")))
+                QDir(payload).removeRecursively();
+        } else {
+            removeUpdateTarget(m_updateDestPath);
+        }
     }
 }
 
@@ -2747,6 +2760,16 @@ void KernelBridge::launchGame(int memory)
         int rw = m_settingsManager->value("launch/resolutionW", 0).toInt();
         int rh = m_settingsManager->value("launch/resolutionH", 0).toInt();
         m_settingsManager->endInstance();
+        
+        // On macOS, some versions default to fullscreen, so ensure we respect the setting
+        #ifdef Q_OS_MACOS
+        if (fullscreen && m_settingsManager->value("launch/resolutionMode", 0).toInt() !== 1) {
+            // If in custom mode but fullscreen is true, check if it's the default
+            // This prevents macOS from forcing fullscreen when not explicitly requested
+            fullscreen = false;
+        }
+        #endif
+        
         m_launchManager->setFullscreen(fullscreen);
         m_launchManager->setResolution(rw, rh);
     }

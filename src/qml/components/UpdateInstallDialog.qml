@@ -155,16 +155,6 @@ Dialog {
         Item { Layout.fillWidth: true }
 
         Button {
-            text: I18n.tr("update.installLater")
-            onClicked: {
-                // Nothing scheduled: the unpacked payload stays and is applied
-                // on the next launch, so the choice is not lost.
-                kernel.dismissUpdateReady()
-                root.close()
-            }
-        }
-
-        Button {
             text: I18n.tr("update.installConfirm")
             highlighted: true
             onClicked: {

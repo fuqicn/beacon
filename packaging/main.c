@@ -237,6 +237,15 @@ static HFONT g_hDialogFont = NULL;
    except WM_PAINT, which draws the flat, rounded progress bar itself. */
 static LRESULT CALLBACK progress_wnd_proc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     switch (msg) {
+    case WM_CLOSE:
+        /* Never abandon a half-written payload: the dialog would vanish while
+           the process keeps extracting invisibly. Once Beacon has been
+           launched, closing the splash is allowed and the wait loop below
+           notices g_hWnd == NULL and exits immediately. */
+        if (g_phase == PHASE_EXTRACT)
+            return 0;
+        DestroyWindow(hwnd);
+        return 0;
     case WM_PAINT:
         paint_progress(hwnd);
         return 0;
@@ -245,6 +254,7 @@ static LRESULT CALLBACK progress_wnd_proc(HWND hwnd, UINT msg, WPARAM w, LPARAM 
     case WM_DESTROY:
         KillTimer(hwnd, 1);
         if (g_hDialogFont) { DeleteObject(g_hDialogFont); g_hDialogFont = NULL; }
+        if (g_hWnd == hwnd) g_hWnd = NULL;
         break;
     default:
         break;
@@ -315,20 +325,35 @@ static HWND create_dialog(HINSTANCE hInst) {
     return hWnd;
 }
 
-static void wait_for_beacon_window(void) {
+/* Wait until Beacon shows its main window. Returns 1 when the window appears,
+   -1 when the process exits first, and 0 on timeout or if the user closed the
+   splash. Checking the process handle and the dialog handle is what prevents a
+   hidden BeaconLauncher.exe from lingering for two minutes after the user
+   dismisses the splash (e.g. when Beacon fails to start because a DLL is
+   missing). */
+static int wait_for_beacon_window(HANDLE beacon_process) {
     int timeout_ms = 120000;
     int waited = 0;
     while (waited < timeout_ms) {
+        if (!g_hWnd || !IsWindow(g_hWnd)) {
+            log_msg("Progress dialog closed, stopping wait");
+            return 0;
+        }
         HWND hFound = FindWindowA(NULL, WINDOW_TITLE);
         if (hFound) {
             log_msg("Beacon window found, closing progress dialog");
-            return;
+            return 1;
+        }
+        if (beacon_process && WaitForSingleObject(beacon_process, 0) == WAIT_OBJECT_0) {
+            log_msg("Beacon process exited before showing its window");
+            return -1;
         }
         pump_messages();
         Sleep(50);
         waited += 50;
     }
     log_msg("Timeout waiting for Beacon window");
+    return 0;
 }
 
 static int file_exists(const char *path) {
@@ -604,9 +629,20 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
     CloseHandle(pi.hThread);
 
     log_msg("Beacon launched, waiting for main window");
-    wait_for_beacon_window();
+    const int launch_result = wait_for_beacon_window(pi.hProcess);
 
+    DWORD exit_code = STILL_ACTIVE;
+    GetExitCodeProcess(pi.hProcess, &exit_code);
     CloseHandle(pi.hProcess);
+
+    if (launch_result < 0 && exit_code != 0 && g_hWnd && IsWindow(g_hWnd)) {
+        /* Beacon died before creating a window — most often a missing DLL
+           (e.g. libz.dll). Report it instead of leaving a stuck splash. */
+        log_msg("Beacon exited early with code %lu", exit_code);
+        DestroyWindow(g_hWnd);
+        error_box(L_ERR_LAUNCH);
+        return 1;
+    }
 
     if (g_hWnd) {
         g_phase = PHASE_DONE;

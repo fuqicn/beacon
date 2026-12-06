@@ -275,7 +275,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Beacon-mac-arm64
-          path: dist-mac-arm64/Beacon-arm64.app
+          path: dist-mac-arm64/Beacon-mac-arm64.zip
 
   # ---------------------------------------------------------------- macOS x86_64 (交叉编译)
   macos-intel:
@@ -308,4 +308,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Beacon-mac-intel
-          path: dist-mac-intel/Beacon-x86_64.app
+          path: dist-mac-intel/Beacon-mac-intel.zip

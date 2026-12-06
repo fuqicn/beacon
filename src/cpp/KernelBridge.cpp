@@ -30,6 +30,7 @@
 #include "LauncherMemoryOptimizer.h"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QTimer>
@@ -75,6 +76,7 @@
 #include <QJsonArray>
 #include <QUrl>
 #include <QRegularExpression>
+#include <QVersionNumber>
 #include <mc_log.h>
 #include <mc_i18n.h>
 #include <mc_path.h>
@@ -223,11 +225,20 @@ void KernelBridge::initialize(const QString &lang, const QString &mcDir)
     // Apply the global User-Agent for all kernel HTTP requests.
     s_instance->applyGlobalUserAgent();
 
-    // Self-update: if a package was downloaded in a previous run, install it now.
-    // On Linux this is the only place installPendingUpdate() runs: the previous
-    // version's download landed in <data dir>/.update_pkg, so the freshly
-    // launched (older) binary installs the new one via pkexec at startup.
-    s_instance->installPendingUpdate();
+    // Self-update installation is handled by main.cpp right after initialize():
+    // doing it here as well would spawn a second macOS sidecar and consume the
+    // Linux package before main.cpp's version check can run.
+    // Sweep leftovers from an update that was interrupted by a crash or by the
+    // user closing the window mid-extraction. The published payload lives at
+    // .update_pkg/.update_app and is handled by main.cpp; only the staging and
+    // .part files are disposable.
+    for (const QString &base : {QStringLiteral("/.update_pkg"),
+                                QStringLiteral("/.update_app")}) {
+        QDir(s_instance->s_launcherDir + base
+             + QStringLiteral(".staging")).removeRecursively();
+        QFile::remove(s_instance->s_launcherDir + base
+                      + QStringLiteral(".part"));
+    }
 
     // Start the background Minecraft-running poller: EnumWindows is expensive
     // and must not run on the main GUI thread.  The poller runs every 15 s in
@@ -487,6 +498,36 @@ void KernelBridge::cancelUpdate()
     emit updateAvailableChanged();
 }
 
+#ifdef Q_OS_LINUX
+// The Linux update zip only wraps the distro package; find the real payload.
+// Recurse in case the archive was re-packed with a top-level folder.
+static QString findLinuxUpdatePackage(const QString &dir)
+{
+    QDirIterator it(dir, QDir::Files | QDir::NoDotAndDotDot,
+                    QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        if (path.endsWith(QLatin1String(".deb"))
+            || path.endsWith(QLatin1String(".rpm"))
+            || path.endsWith(QLatin1String(".pkg.tar.zst")))
+            return path;
+    }
+    return QString();
+}
+#endif
+
+// Remove an update target that may be a file (Windows) or a directory
+// (Linux/macOS payloads). Also sweep the macOS staging directory.
+static void removeUpdateTarget(const QString &path)
+{
+    if (path.isEmpty()) return;
+    if (QFileInfo(path).isDir())
+        QDir(path).removeRecursively();
+    else
+        QFile::remove(path);
+    QDir(path + QStringLiteral(".staging")).removeRecursively();
+}
+
 void KernelBridge::cancelUpdateDownload()
 {
     if (m_updateReply) {
@@ -503,11 +544,15 @@ void KernelBridge::cancelUpdateDownload()
         m_updateSpeedBytes = 0;
         emit updateStatsChanged();
     }
-    // Remove any half-written temp payload at its exact location.
-    if (!m_updatePartPath.isEmpty())
-        QFile::remove(m_updatePartPath);
-    if (!m_updateDestPath.isEmpty())
-        QFile::remove(m_updateDestPath);
+    // Remove any half-written temp payload at its exact location. A finished
+    // update is left alone: finishUpdateDownload() clears these paths so
+    // prepareShutdown() cannot delete a package that is waiting for install.
+    // While the worker is unpacking, leave its target alone — deleting the
+    // staging directory underneath ditto only corrupts the extraction.
+    if (!m_updateExtracting) {
+        removeUpdateTarget(m_updatePartPath);
+        removeUpdateTarget(m_updateDestPath);
+    }
 }
 
 void KernelBridge::prepareShutdown()
@@ -542,6 +587,18 @@ static QNetworkReply *probeRelease(QNetworkAccessManager *nam, const QString &ap
     req.setRawHeader("Accept", "application/vnd.github.v3+json");
     req.setRawHeader("User-Agent", "BeaconLauncher/1.0");
     return nam->get(req);
+}
+
+// Only offer a genuine upgrade. The release API can lag behind the version the
+// user is running (e.g. a locally built 1.0.4 while the latest tag is 1.0.3),
+// and a plain "!=" comparison used to offer that older tag as an update.
+static bool isNewerVersion(const QString &candidate, const QString &current)
+{
+    const QVersionNumber a = QVersionNumber::fromString(candidate);
+    const QVersionNumber b = QVersionNumber::fromString(current);
+    if (a.isNull() || b.isNull())
+        return !candidate.isEmpty() && candidate != current;
+    return QVersionNumber::compare(a, b) > 0;
 }
 
 void KernelBridge::checkForUpdate()
@@ -587,7 +644,7 @@ void KernelBridge::checkForUpdate()
                 ver = ver.mid(1);
             if (ver.startsWith(QLatin1String("-")))
                 ver = ver.mid(1);
-            if (!ver.isEmpty() && ver != curVer) {
+            if (isNewerVersion(ver, curVer)) {
                 m_latestVersion = ver;
                 m_updateAvailable = true;
                 m_updateCheckFailed = false;
@@ -598,7 +655,12 @@ void KernelBridge::checkForUpdate()
                         qPrintable(ver), qPrintable(m_updateSource));
             } else {
                 // No newer release: the check itself succeeded, just nothing
-                // to offer.
+                // to offer. Clear a previously offered update in case the
+                // release list changed or this is a newer local build.
+                if (m_updateAvailable) {
+                    m_updateAvailable = false;
+                    emit updateAvailableChanged();
+                }
                 m_updateCheckFailed = false;
                 emit updateCheckFailedChanged();
             }
@@ -682,10 +744,11 @@ void KernelBridge::downloadUpdate()
     QString ver = m_latestVersion.startsWith("v") ? m_latestVersion.mid(1) : m_latestVersion;
     QString asset;
 #ifdef Q_OS_WIN
-    // All platforms ship a zip payload; the .exe self-extractor is only the
-    // outer installer for a fresh download. Update flow: download the zip,
-    // extract into <app dir>/../, next launch picks up the new binary.
-    asset = "BeaconLauncher-windows-amd64.zip";
+    // Release assets wrap the self-extractor in a zip; the update flow
+    // extracts it next to the launcher.
+    const QString cpu = QSysInfo::currentCpuArchitecture();
+    const bool arm = cpu.compare(QLatin1String("arm64"), Qt::CaseInsensitive) == 0;
+    asset = "BeaconLauncher-windows-" + QString(arm ? "arm64" : "amd64") + ".zip";
 #elif defined(Q_OS_LINUX)
     const QString pkgType = detectLinuxPackageType();
     if (pkgType.isEmpty()) {
@@ -699,18 +762,27 @@ void KernelBridge::downloadUpdate()
     if (cpu == QLatin1String("x86_64"))
         archToken = pkgType == QLatin1String("deb") ? QStringLiteral("amd64")
                                                     : QStringLiteral("x86_64");
-    else if (cpu == QLatin1String("arm64"))
+    else if (cpu == QLatin1String("arm64") || cpu == QLatin1String("aarch64"))
         archToken = pkgType == QLatin1String("deb") ? QStringLiteral("arm64")
                                                     : QStringLiteral("aarch64");
     else
         archToken = cpu;
-    asset = "BeaconLauncher-" + pkgType + "-" + archToken + "."
-            + (pkgType == "deb" ? "deb" : pkgType == "rpm" ? "rpm" : "pkg.tar.zst");
+    // Release asset prefixes follow the packaging family, not the package
+    // extension: Fedora/openSUSE builds are published as "redhat".
+    const QString assetType = pkgType == QLatin1String("deb") ? QStringLiteral("deb")
+                            : pkgType == QLatin1String("rpm") ? QStringLiteral("redhat")
+                                                              : QStringLiteral("arch");
+    // Only zip assets are published. The archive contains the native package
+    // (BeaconLauncher-<type>-<arch>.deb/.rpm/.pkg.tar.zst), which
+    // startUpdateExtraction() unpacks into the pending-update directory.
+    asset = "BeaconLauncher-" + assetType + "-" + archToken + ".zip";
 #elif defined(Q_OS_MAC)
-    // macOS bundles are shipped as a .zip containing Beacon.app; the
-    // download flow extracts into .update_app for the sidecar to swap.
+    // macOS bundles are shipped as Beacon-mac-<arch>.zip. The archive may hold
+    // either Contents/... or Beacon-<arch>.app/...; startUpdateExtraction()
+    // normalises both into .update_app for the sidecar to swap in.
     const QString cpu = QSysInfo::currentCpuArchitecture();
-    asset = "Beacon-" + (cpu == QLatin1String("ARM64") ? QStringLiteral("arm64") : QStringLiteral("intel")) + ".app.zip";
+    const bool arm = cpu.compare(QLatin1String("arm64"), Qt::CaseInsensitive) == 0;
+    asset = "Beacon-mac-" + QString(arm ? "arm64" : "intel") + ".zip";
 #else
     return;
 #endif
@@ -725,15 +797,17 @@ void KernelBridge::downloadUpdate()
         : "https://gitee.com/fuqicn/beacon/releases/download/";
 
 #ifdef Q_OS_WIN
-    // The zip contains Beacon.exe + Qt DLLs at its root (no top-level folder).
-    // Extract into the parent directory so the new beacon/ payload lands
-    // right next to the launcher. The zip's root is a flat file list
-    // (Beacon.exe, Qt6Core.dll, …) matching what pack.py produces.
+    // The release zip wraps the self-extracting launcher exe
+    // (BeaconLauncher-windows-<arch>.exe). Extract into the directory that
+    // holds it so the next shortcut launch runs the new installer, which in
+    // turn refreshes the beacon/ payload.
     const QString exeDir = QCoreApplication::applicationDirPath();
     QString dest = QDir(QDir(exeDir).filePath("../")).canonicalPath();
     if (dest.isEmpty())
         dest = QDir(exeDir).filePath("..");
 #else
+    // Linux/macOS downloads are unpacked into a directory: Linux keeps the
+    // native package there until the next launch, macOS keeps the new bundle.
 #ifdef Q_OS_MAC
     const QString dest = s_launcherDir + "/.update_app";
 #else
@@ -945,7 +1019,7 @@ void KernelBridge::startUpdateTransfer(const QString &primaryUrl,
                 m_updateReceived = m_updateTotal = data.size();
                 m_updateProgress = 1.0;
                 emit updateStatsChanged();
-                startUpdateExtraction(data, dest);
+                startUpdateExtraction(data, dest, partFile);
                 return;
             }
             QFile f(partFile);
@@ -978,15 +1052,102 @@ void KernelBridge::startUpdateTransfer(const QString &primaryUrl,
 // Unpack the downloaded zip on a worker thread so the GUI never blocks on the
 // disk-bound extraction (~4 s for the 33 MB payload; see extractZipData).
 // Completion hops back to the GUI thread via a queued invocation.
-void KernelBridge::startUpdateExtraction(const QByteArray &data, const QString &destDir)
+void KernelBridge::startUpdateExtraction(const QByteArray &data, const QString &destDir,
+                                         const QString &partFile)
 {
     if (m_updateExtracting) return;
     m_updateExtracting = true;
     mc_info("[Update] extracting %lld bytes into %s",
             (long long)data.size(), qPrintable(destDir));
     QThread *worker = QThread::create(
-        [this, guard = QPointer<KernelBridge>(this), data, destDir]() {
-            const bool ok = extractZipData(data, destDir);
+        [this, guard = QPointer<KernelBridge>(this), data, destDir, partFile]() {
+            bool ok = false;
+#ifdef Q_OS_MAC
+            // macOS bundles contain symlinks and Unix mode bits that the
+            // in-memory extractor cannot reproduce. Write the archive out and
+            // let ditto unpack it, then normalise either layout:
+            //   archive root = Contents/...         (older releases)
+            //   archive root = Beacon-<arch>.app/... (current releases)
+            QFile zipFile(partFile);
+            if (zipFile.open(QIODevice::WriteOnly | QIODevice::Truncate)
+                    && zipFile.write(data) == data.size()) {
+                zipFile.close();
+                const QString stage = destDir + QStringLiteral(".staging");
+                QDir(stage).removeRecursively();
+                QDir().mkpath(stage);
+                QProcess proc;
+                proc.start(QStringLiteral("/usr/bin/ditto"),
+                           {QStringLiteral("-x"), QStringLiteral("-k"),
+                            partFile, stage});
+                const bool dittoFinished = proc.waitForFinished(180000);
+                if (!dittoFinished) {
+                    proc.kill();
+                    proc.waitForFinished(5000);
+                }
+                if (dittoFinished && proc.exitCode() == 0) {
+                    QString appRoot;
+                    if (QFileInfo::exists(stage + QStringLiteral("/Contents/Info.plist"))) {
+                        appRoot = stage;
+                    } else {
+                        const QFileInfoList apps = QDir(stage).entryInfoList(
+                            {QStringLiteral("*.app")},
+                            QDir::Dirs | QDir::NoDotAndDotDot);
+                        for (const QFileInfo &fi : apps) {
+                            if (QFileInfo::exists(fi.absoluteFilePath()
+                                                  + QStringLiteral("/Contents/Info.plist"))) {
+                                appRoot = fi.absoluteFilePath();
+                                break;
+                            }
+                        }
+                    }
+                    if (!appRoot.isEmpty()) {
+                        QDir(destDir).removeRecursively();
+                        ok = QDir().rename(appRoot, destDir);
+                        if (!ok)
+                            mc_error("[Update] cannot move extracted app to %s",
+                                     qPrintable(destDir));
+                    } else {
+                        mc_error("[Update] extracted archive has no Beacon.app");
+                    }
+                } else {
+                    mc_error("[Update] ditto failed: %s",
+                             proc.readAllStandardError().constData());
+                }
+                QDir(stage).removeRecursively();
+                QFile::remove(partFile);
+            } else {
+                mc_error("[Update] cannot write update archive to %s",
+                         qPrintable(partFile));
+            }
+#else
+#ifdef Q_OS_LINUX
+            // Extract into a staging directory and only publish it once the
+            // native package is complete. A crash or window close in the middle
+            // of extraction must not leave a truncated .deb/.rpm behind: the
+            // next launch would otherwise try to install it.
+            const QString stage = destDir + QStringLiteral(".staging");
+            QDir(stage).removeRecursively();
+            ok = extractZipData(data, stage);
+            // The release zip only wraps the native package; make sure the
+            // payload is really there before reporting success.
+            if (ok && findLinuxUpdatePackage(stage).isEmpty()) {
+                mc_error("[Update] no .deb/.rpm/.pkg.tar.zst in %s",
+                         qPrintable(stage));
+                ok = false;
+            }
+            if (ok) {
+                QDir(destDir).removeRecursively();
+                ok = QDir().rename(stage, destDir);
+                if (!ok)
+                    mc_error("[Update] cannot move extracted package to %s",
+                             qPrintable(destDir));
+            }
+            if (!ok)
+                QDir(stage).removeRecursively();
+#else
+            ok = extractZipData(data, destDir);
+#endif
+#endif
             if (!guard) return;
             QMetaObject::invokeMethod(this, [this, guard, ok]() {
                 if (!guard) return;
@@ -1008,6 +1169,11 @@ void KernelBridge::finishUpdateDownload(bool ok, const QString &error, bool sile
     m_updateReceived = 0;
     m_updateTotal = 0;
     m_updateSpeedBytes = 0;
+    // The transfer is over; forget the temp paths so prepareShutdown() /
+    // cancelUpdateDownload() cannot delete a package that is already waiting
+    // for install on the next launch.
+    m_updatePartPath.clear();
+    m_updateDestPath.clear();
     emit updateStatsChanged();
 
     if (ok) {
@@ -1026,8 +1192,9 @@ void KernelBridge::finishUpdateDownload(bool ok, const QString &error, bool sile
 void KernelBridge::installPendingUpdate()
 {
 #ifdef Q_OS_LINUX
-    const QString pkgPath = s_launcherDir + "/.update_pkg";
-    if (!QFile::exists(pkgPath)) return;
+    const QString pkgDir = s_launcherDir + "/.update_pkg";
+    const QString pkgPath = findLinuxUpdatePackage(pkgDir);
+    if (pkgPath.isEmpty()) return;
     QString cmd;
     QStringList args;
     if (pkgPath.endsWith(".deb")) {
@@ -1046,11 +1213,21 @@ void KernelBridge::installPendingUpdate()
         mc_info("[Update] installing %s via %s", qPrintable(pkgPath), qPrintable(cmd));
         QProcess::startDetached(cmd, args);
     }
-    QFile::remove(pkgPath);
+    // Do not delete the package here: the detached package manager may still
+    // be opening it, and a failed install should be retryable next launch.
 #elif defined(Q_OS_MAC)
     const QString appPath = s_launcherDir + "/.update_app";
-    if (!QFile::exists(appPath)) return;
+    if (!QFileInfo(appPath + QStringLiteral("/Contents/Info.plist")).isFile()) return;
     mc_info("[Update] macOS: spawning sidecar to replace app");
+    // applicationDirPath() is <bundle>/Contents/MacOS, so the bundle itself is
+    // two levels up. Using applicationDirPath() directly would try to replace
+    // <bundle>/Contents/MacOS/Beacon.app and leave the real bundle untouched.
+    QString bundlePath = QFileInfo(
+        QCoreApplication::applicationDirPath()
+        + QStringLiteral("/../..")).canonicalFilePath();
+    if (bundlePath.isEmpty())
+        bundlePath = QDir::cleanPath(
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../.."));
     // Write a shell script to /tmp to avoid shell-escaping nightmares.
     const QString scriptPath = QDir::tempPath() + "/beacon-update-sidecar.sh";
     QFile script(scriptPath);
@@ -1058,9 +1235,9 @@ void KernelBridge::installPendingUpdate()
         QTextStream out(&script);
         out << "#!/bin/sh\n";
         out << "while kill -0 " << QCoreApplication::applicationPid() << " 2>/dev/null; do sleep 0.2; done\n";
-        out << "rm -rf '" << QCoreApplication::applicationDirPath() << "/Beacon.app' && ";
-        out << "mv '" << appPath << "' '" << QCoreApplication::applicationDirPath() << "/Beacon.app' && ";
-        out << "open '" << QCoreApplication::applicationDirPath() << "/Beacon.app'\n";
+        out << "rm -rf '" << bundlePath << "' && ";
+        out << "mv '" << appPath << "' '" << bundlePath << "' && ";
+        out << "open '" << bundlePath << "'\n";
         script.close();
     }
     QProcess::startDetached("/bin/sh", QStringList() << scriptPath);

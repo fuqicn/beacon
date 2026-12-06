@@ -712,50 +712,88 @@ def _copy_qt_arm64_manual(dest_dir, qt_root):
 
 
 def _copy_z_dll(dest_dir, args):
-    """复制 z.dll (zlib) 到输出目录。
+    """Copy the zlib runtime DLL next to Beacon.exe.
 
-    windeployqt 只部署 Qt 相关的 DLL，不会自动复制第三方依赖如 zlib。
-    需要从 vcpkg 安装目录或 Qt 目录中查找并复制。
+    windeployqt only deploys Qt's own dependencies, so a dynamically linked
+    zlib has to be copied by hand. The DLL name depends on how zlib was built:
+
+      * vcpkg / MSVC (upstream zlib CMake sets ``OUTPUT_NAME libz``)
+        -> ``libz.dll``
+      * older vcpkg / MinGW -> ``z.dll``
+      * some distributions -> ``zlib1.dll``
+
+    Beacon.exe imports whichever name its import library recorded, so ship the
+    original file *and* the common aliases (each is only ~100 KB).
     """
     dest = Path(dest_dir)
-    z_dll = dest / "z.dll"
-    if z_dll.is_file():
-        log("z.dll already exists in %s" % dest)
-        return
+    release_names = ["z.dll", "libz.dll", "zlib1.dll", "zlib.dll"]
+    debug_names = ["zd.dll", "libzd.dll", "zlibd1.dll", "zlibd.dll"]
 
-    # 根据架构确定 vcpkg 安装路径
-    arch = getattr(args, "arch", None) or "x64"
+    existing = [n for n in release_names if (dest / n).is_file()]
+
+    arch = str(getattr(args, "arch", None) or "x64").lower()
     vcpkg_triplet = "arm64-windows" if "arm" in arch else "x64-windows"
 
-    # 查找 z.dll 的可能位置
+    # Locate every vcpkg root that could hold the installed DLL. The explicit
+    # --vcpkg argument and VCPKG_ROOT win, then the GitHub Actions defaults.
+    vcpkg_roots = []
+    try:
+        root = _resolve_vcpkg_root(args)
+        if root:
+            vcpkg_roots.append(Path(root))
+    except PackError:
+        pass
+    for base in (Path(r"C:/vcpkg"), Path(r"C:/Program Files/vcpkg")):
+        if base not in vcpkg_roots:
+            vcpkg_roots.append(base)
+
     candidates = []
-
-    # 1. vcpkg 安装目录
-    for vcpkg_base in [Path(r"C:/vcpkg"), Path(r"C:/Program Files/vcpkg")]:
-        installed = vcpkg_base / "installed" / vcpkg_triplet / "bin"
+    for base in vcpkg_roots:
+        installed = base / "installed" / vcpkg_triplet / "bin"
         if installed.is_dir():
-            candidates.append(installed / "z.dll")
-            # 也检查 debug 版本
-            candidates.append(installed / "zd.dll")
+            candidates += [installed / n for n in release_names + debug_names]
 
-    # 2. Qt 安装目录的 bin 下（某些 Qt 版本自带 zlib）
-    # ARM64 和 x64 都需要检查
-    for qt_ver in ("6.8.3", "6.8.*"):
-        for qt_arch in ("msvc2022_64", "msvc2022_arm64"):
-            qt_bin = Path(r"C:/Qt/%s/%s/bin" % (qt_ver, qt_arch))
-            if qt_bin.is_dir():
-                candidates.append(qt_bin / "z.dll")
+    # Some Qt installations carry a zlib DLL in their bin directory as well.
+    qt_bins = []
+    qt_root = getattr(args, "qt_dir", None)
+    if qt_root:
+        qt_bins.append(Path(qt_root) / "bin")
+    for qt_ver in ("6.8.3", "6.8"):
+        for qt_arch in ("msvc2022_64", "msvc2022_arm64", "mingw_64"):
+            qt_bins.append(Path(r"C:/Qt/%s/%s/bin" % (qt_ver, qt_arch)))
+    for qt_bin in qt_bins:
+        if qt_bin.is_dir():
+            candidates += [qt_bin / n for n in release_names + debug_names]
 
-    # 3. Windows System32（不推荐复制系统 DLL，但可以作为最后手段）
-    # 这里不添加，因为系统 DLL 应该在目标机器上存在
-
-    for cand in candidates:
-        if cand.is_file():
-            shutil.copy2(cand, z_dll)
-            log("copied z.dll from %s" % cand)
+    # Prefer a release DLL; only fall back to a debug build if that is all we
+    # have, and then keep its real name instead of aliasing it as z.dll.
+    for names in (release_names, debug_names):
+        for cand in candidates:
+            if cand.name not in names or not cand.is_file():
+                continue
+            shutil.copy2(cand, dest / cand.name)
+            log("copied %s from %s" % (cand.name, cand))
+            if names is release_names:
+                # Overwrite aliases as well: a DLL left in the output directory
+                # by an earlier build could belong to the wrong architecture.
+                for alias in release_names:
+                    shutil.copy2(cand, dest / alias)
+                log("zlib aliases present: %s" % ", ".join(release_names))
             return
 
-    log("WARNING: z.dll not found; Beacon may fail to run without zlib")
+    # No vcpkg/Qt install tree to copy from (static zlib or a local MinGW
+    # build). If a zlib DLL is already deployed, at least provide the alternate
+    # import names so whichever name Beacon.exe recorded can be resolved.
+    if existing:
+        source = dest / existing[0]
+        for alias in release_names:
+            if not (dest / alias).exists():
+                shutil.copy2(source, dest / alias)
+        log("zlib DLL already present in %s (%s)"
+            % (dest, ", ".join(existing)))
+        return
+
+    log("WARNING: zlib DLL (libz.dll/z.dll) not found; Beacon may fail to run")
 
 
 # ---------------------------------------------------------------- Linux -----
@@ -1443,6 +1481,43 @@ def build_macos(args, version, qt_dir=None, arch_suffix="arm64"):
     else:
         log("WARNING: codesign not found; arm64 macOS may refuse to launch "
             "the unsigned bundle")
+
+    # Release archive used by both fresh downloads and the auto-updater.
+    # ``ditto`` preserves Unix permissions and symlinks; GitHub's
+    # upload-artifact (and zip tools on non-macOS hosts) normalise every file
+    # to 0644, which turns Contents/MacOS/Beacon into a non-executable file
+    # that macOS reports as "not a Unix executable". Shipping our own zip keeps
+    # the +x bit intact all the way to the release asset.
+    zip_arch = "arm64" if arch_suffix == "arm64" else "intel"
+    zip_path = dist / ("Beacon-mac-%s.zip" % zip_arch)
+    if zip_path.exists():
+        zip_path.unlink()
+    ditto = shutil.which("ditto")
+    if ditto:
+        run([ditto, "-c", "-k", "--keepParent", str(final_app), str(zip_path)])
+        log("packed %s (%d bytes)" % (zip_path, zip_path.stat().st_size))
+        # Verify the mode actually made it into the archive before we claim
+        # success: this is exactly the failure mode users hit at launch time.
+        try:
+            with zipfile.ZipFile(zip_path) as zf:
+                entry = next((i for i in zf.infolist()
+                              if i.filename.endswith("Contents/MacOS/" + BIN_NAME)),
+                             None)
+            if entry is None:
+                raise PackError(
+                    "%s does not contain Contents/MacOS/%s"
+                    % (zip_path, BIN_NAME))
+            if not ((entry.external_attr >> 16) & 0o111):
+                raise PackError(
+                    "%s stores Contents/MacOS/%s without the execute bit"
+                    % (zip_path, BIN_NAME))
+        except PackError:
+            raise
+        except Exception as e:
+            log("WARNING: could not verify executable bit in %s: %s"
+                % (zip_path, e))
+    else:
+        log("WARNING: ditto not found; macOS release zip not created")
 
     log("=== macOS package done ===")
     log("  %s (%d bytes)" % (final_app,

@@ -1825,8 +1825,23 @@ return 0;
     // Windows/macOS GUI: triggered from QML once the UI is ready).
 #ifdef Q_OS_LINUX
     {
-        QString pkgPath = resolveLauncherDir() + "/.update_pkg";
-        if (QFile::exists(pkgPath)) {
+        // The updater extracts the release zip into .update_pkg/, keeping the
+        // distro package's real extension (dpkg/rpm/pacman dispatch depends on
+        // it). Scan for the payload instead of expecting a fixed filename.
+        const QString pkgDir = resolveLauncherDir() + "/.update_pkg";
+        QString pkgPath;
+        {
+            const QDir d(pkgDir);
+            const QStringList names = d.entryList(QDir::Files | QDir::NoDotAndDotDot);
+            for (const QString &name : names) {
+                if (name.endsWith(".deb") || name.endsWith(".rpm")
+                    || name.endsWith(".pkg.tar.zst")) {
+                    pkgPath = d.filePath(name);
+                    break;
+                }
+            }
+        }
+        if (!pkgPath.isEmpty()) {
             QString curVer = KernelBridge::instance()->readVersion();
             QString pkgVer;
             // Try dpkg-deb to extract version
@@ -1853,12 +1868,16 @@ return 0;
                               << "--wildcards" << "*.PKGINFO");
                 if (tarProc.waitForFinished(3000)) {
                     QByteArray info = tarProc.readAllStandardOutput();
-                    QRegularExpression re("^version\\s*=\\s*(.+)",
+                    QRegularExpression re("^pkgver\\s*=\\s*(.+)",
                                           QRegularExpression::MultilineOption);
                     QRegularExpressionMatch m = re.match(info);
                     if (m.hasMatch()) pkgVer = m.captured(1).trimmed();
                 }
             }
+            // Only install a package whose version we could read and which
+            // differs from the running build. An unreadable package is corrupt
+            // (or from an unsupported format), so drop it instead of prompting
+            // for a password on every launch.
             if (!pkgVer.isEmpty() && pkgVer != curVer) {
                 mc_info("[Update] new package %s found, installing via pkexec", pkgVer.toUtf8().constData());
                 // Detect distro family and use the appropriate package manager.
@@ -1889,21 +1908,21 @@ return 0;
                     std::_Exit(0);
                 }
             }
-            if (QFile::exists(pkgPath)) {
-                QFile::remove(pkgPath);
+            if (!pkgPath.isEmpty()) {
+                QDir(pkgDir).removeRecursively();
                 mc_info("[Update] removed stale package");
             }
         }
     }
 #elif defined(Q_OS_MAC)
     {
-        QString appPath = resolveLauncherDir() + "/.update_app";
-        if (QFile::exists(appPath)) {
+        const QString appPath = resolveLauncherDir() + "/.update_app";
+        if (QFileInfo(appPath).isDir()) {
             QString curVer = KernelBridge::instance()->readVersion();
             // Extract bundle version from Info.plist.
-            QString plistPath = appPath + "/Contents/Info.plist";
+            const QString plistPath = appPath + "/Contents/Info.plist";
             QString newVer;
-            if (QFile::exists(plistPath)) {
+            if (QFileInfo::exists(plistPath)) {
                 QProcess plutil;
                 plutil.start("plutil", QStringList() << "-extract"
                              << "CFBundleShortVersionString" << "-o" << "-" << plistPath);
@@ -1915,12 +1934,19 @@ return 0;
                 // Spawn a detached process that waits for the current app to exit,
                 // then swaps the bundle and relaunches. This avoids file-lock issues
                 // since the running app holds the old .app directory open.
-                const QString self = QCoreApplication::applicationFilePath();
+                // applicationDirPath() is <bundle>/Contents/MacOS, so the bundle
+                // itself is two levels up.
+                QString bundlePath = QFileInfo(
+                    QCoreApplication::applicationDirPath()
+                    + QStringLiteral("/../..")).canonicalFilePath();
+                if (bundlePath.isEmpty())
+                    bundlePath = QDir::cleanPath(
+                        QCoreApplication::applicationDirPath() + QStringLiteral("/../.."));
                 const QString script = QStringLiteral(
                     "while kill -0 %1 2>/dev/null; do sleep 0.2; done; "
                     "rm -rf '%2' && mv '%3' '%2' && open '%2'"
                 ).arg(QCoreApplication::applicationPid())
-                 .arg(QCoreApplication::applicationDirPath() + "/Beacon.app")
+                 .arg(bundlePath)
                  .arg(appPath);
                 QProcess::startDetached("/bin/sh", QStringList() << "-c" << script);
                 mc_info("[Update] sidecar spawned, exiting current process");
@@ -1928,7 +1954,7 @@ return 0;
                 std::_Exit(0);
             }
             // Stale app bundle — clean it up.
-            if (QFile::exists(appPath)) {
+            if (QFileInfo::exists(appPath)) {
                 QDir(appPath).removeRecursively();
                 mc_info("[Update] removed stale .update_app");
             }

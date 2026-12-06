@@ -153,7 +153,8 @@ Q_INVOKABLE void setLanguage(const QString &lang);
 private:
     void startUpdateTransfer(const QString &primaryUrl, const QString &fallbackUrl,
                              const QString &partFile, const QString &dest);
-    void startUpdateExtraction(const QByteArray &data, const QString &destDir);
+    void startUpdateExtraction(const QByteArray &data, const QString &destDir,
+                               const QString &partFile);
     void finishUpdateDownload(bool ok, const QString &error, bool silent = false);
 
 public:

@@ -4,9 +4,9 @@
 
 一个基于 Qt 6 Quick/QML 构建的跨平台 Minecraft 启动器，由 [minecraft-launcher-kernel](third_party/minecraft-launcher-kernel) 引擎驱动。
 
-![Beacon 启动器](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/main.png)
-![下载页面](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/download.png)
-![设置页面](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/settings.png)
+![Beacon 启动器](screenshots/main.png)
+![下载页面](screenshots/download.png)
+![设置页面](screenshots/settings.png)
 
 ## 功能特性
 
@@ -58,17 +58,17 @@
 ## 用户界面
 
 ### 主界面
-![主界面](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/main.png)
+![主界面](screenshots/main.png)
 
 主界面提供对所有 Minecraft 实例的便捷访问，包含快速启动选项和实例管理功能。
 
 ### 下载页面
-![下载页面](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/download.png)
+![下载页面](screenshots/download.png)
 
 从 Modrinth 和 CurseForge 浏览并下载模组、整合包、资源包和光影包，支持高级筛选选项。
 
 ### 设置页面
-![设置页面](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/settings.png)
+![设置页面](screenshots/settings.png)
 
 通过详细的 Java、游戏启动、下载和外观设置来自定义您的启动器体验。
 
@@ -196,5 +196,7 @@ ARM64 版本附带自己的 MSVC C++ 运行时（vcruntime、msvcp），无需�
 - agnes
 
 ## 截图
+
+![演示](screenshots/demo.gif)
 
 更多截图和演示视频，请访问我们的 [GitHub 仓库](https://github.com/fuqicn/beacon)。

@@ -5,9 +5,9 @@
 A cross-platform Minecraft launcher built with Qt 6 Quick/QML, powered by the
 [minecraft-launcher-kernel](third_party/minecraft-launcher-kernel) engine.
 
-![Beacon Launcher](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/main.png)
-![Download Page](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/download.png)
-![Settings Page](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/settings.png)
+![Beacon Launcher](screenshots/main.png)
+![Download Page](screenshots/download.png)
+![Settings Page](screenshots/settings.png)
 
 ## Features
 
@@ -61,17 +61,17 @@ the source in **Settings → Downloads → Source**.
 ## User Interface
 
 ### Main Screen
-![Main Screen](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/main.png)
+![Main Screen](screenshots/main.png)
 
 The main screen provides easy access to all your Minecraft instances, with quick launch options and instance management.
 
 ### Download Page
-![Download Page](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/download.png)
+![Download Page](screenshots/download.png)
 
 Browse and download mods, modpacks, resource packs, and shaders from Modrinth and CurseForge with advanced filtering options.
 
 ### Settings Page
-![Settings Page](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/settings.png)
+![Settings Page](screenshots/settings.png)
 
 Customize your launcher experience with detailed settings for Java, game launch, downloads, and appearance.
 
@@ -208,5 +208,7 @@ licensed under the MIT License. See [NOTICE](NOTICE) and
 - agnes
 
 ## Screenshots
+
+![Demo](screenshots/demo.gif)
 
 For more screenshots and demonstrations, please visit our [GitHub repository](https://github.com/fuqicn/beacon).

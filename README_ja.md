@@ -4,9 +4,9 @@
 
 Qt 6 Quick/QML で構築されたクロスプラットフォームの Minecraft ランチャー、[minecraft-launcher-kernel](third_party/minecraft-launcher-kernel) エンジンで駆動されています。
 
-![Beacon ランチャー](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/main.png)
-![ダウンロードページ](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/download.png)
-![設定ページ](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/settings.png)
+![Beacon ランチャー](screenshots/main.png)
+![ダウンロードページ](screenshots/download.png)
+![設定ページ](screenshots/settings.png)
 
 ## 機能特性
 
@@ -58,17 +58,17 @@ Qt 6 Quick/QML で構築されたクロスプラットフォームの Minecraft 
 ## ユーザーインターフェース
 
 ### メイン画面
-![メイン画面](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/main.png)
+![メイン画面](screenshots/main.png)
 
 メイン画面では、すべての Minecraft インスタンスに簡単にアクセスでき、クイック起動オプションとインスタンス管理機能を提供します。
 
 ### ダウンロードページ
-![ダウンロードページ](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/download.png)
+![ダウンロードページ](screenshots/download.png)
 
 Modrinth と CurseForge から Mod、Modpack、リソースパック、シェーダーパックを閲覧してダウンロードし、高度なフィルタリングオプションをサポートします。
 
 ### 設定ページ
-![設定ページ](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/settings.png)
+![設定ページ](screenshots/settings.png)
 
 詳細な Java、ゲーム起動、ダウンロード、外観設定でランチャー体験をカスタマイズします。
 
@@ -196,5 +196,7 @@ Copyright (C) 2024-2026 fuqicn
 - agnes
 
 ## スクリーンショット
+
+![デモ](screenshots/demo.gif)
 
 さらに多くのスクリーンショットとデモビデオについては、[GitHub リポジトリ](https://github.com/fuqicn/beacon) をご覧ください。

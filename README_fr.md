@@ -5,9 +5,9 @@
 Un lanceur Minecraft multiplateforme construit avec Qt 6 Quick/QML, alimenté par le moteur
 [minecraft-launcher-kernel](third_party/minecraft-launcher-kernel).
 
-![Beacon Launcher](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/main.png)
-![Page de téléchargement](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/download.png)
-![Page de paramètres](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/settings.png)
+![Beacon Launcher](screenshots/main.png)
+![Page de téléchargement](screenshots/download.png)
+![Page de paramètres](screenshots/settings.png)
 
 ## Fonctionnalités
 
@@ -61,17 +61,17 @@ la source dans **Paramètres → Téléchargements → Source**.
 ## Interface utilisateur
 
 ### Écran principal
-![Écran principal](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/main.png)
+![Écran principal](screenshots/main.png)
 
 L'écran principal fournit un accès facile à toutes vos instances Minecraft, avec des options de lancement rapide et de gestion d'instances.
 
 ### Page de téléchargement
-![Page de téléchargement](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/download.png)
+![Page de téléchargement](screenshots/download.png)
 
 Parcourez et téléchargez des mods, des modpacks, des packs de ressources et des shaders depuis Modrinth et CurseForge avec des options de filtrage avancées.
 
 ### Page de paramètres
-![Page de paramètres](https://raw.githubusercontent.com/fuqicn/beacon/main/screenshots/settings.png)
+![Page de paramètres](screenshots/settings.png)
 
 Personnalisez votre expérience de lanceur avec des paramètres détaillés pour Java, lancement du jeu, téléchargements et apparence.
 
@@ -206,6 +206,8 @@ sous licence MIT. Voir [NOTICE](NOTICE) et
 - deepseek
 - agnes
 
- captures d'écran
+## Captures d'écran
+
+![Démo](screenshots/demo.gif)
 
 Pour plus de captures d'écran et de démonstrations, veuillez visiter notre [dépôt GitHub](https://github.com/fuqicn/beacon).

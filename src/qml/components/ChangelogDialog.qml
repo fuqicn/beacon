@@ -43,77 +43,25 @@ Popup {
     // changelog.section.* in the i18n files.
     readonly property var sections: [
         {
-            title: I18n.tr("changelog.section.resources.title"),
+            title: I18n.tr("changelog.section.theme.title"),
             items: [
-                I18n.tr("changelog.section.resources.item1"),
-                I18n.tr("changelog.section.resources.item2"),
-                I18n.tr("changelog.section.resources.item3")
-            ]
-        },
-        {
-            title: I18n.tr("changelog.section.download.title"),
-            items: [
-                I18n.tr("changelog.section.download.item1"),
-                I18n.tr("changelog.section.download.item2"),
-                I18n.tr("changelog.section.download.item3")
-            ]
-        },
-        {
-            title: I18n.tr("changelog.section.launch.title"),
-            items: [
-                I18n.tr("changelog.section.launch.item1"),
-                I18n.tr("changelog.section.launch.item2"),
-                I18n.tr("changelog.section.launch.item3"),
-                I18n.tr("changelog.section.launch.item4"),
-                I18n.tr("changelog.section.launch.item5"),
-                I18n.tr("changelog.section.launch.item6")
-            ]
-        },
-        {
-            title: I18n.tr("changelog.section.crash.title"),
-            items: [
-                I18n.tr("changelog.section.crash.item1"),
-                I18n.tr("changelog.section.crash.item2"),
-                I18n.tr("changelog.section.crash.item3")
+                I18n.tr("changelog.section.theme.item1"),
+                I18n.tr("changelog.section.theme.item2")
             ]
         },
         {
             title: I18n.tr("changelog.section.ui.title"),
             items: [
                 I18n.tr("changelog.section.ui.item1"),
-                I18n.tr("changelog.section.ui.item2"),
-                I18n.tr("changelog.section.ui.item3"),
-                I18n.tr("changelog.section.ui.item4"),
-                I18n.tr("changelog.section.ui.item5"),
-                I18n.tr("changelog.section.ui.item6")
+                I18n.tr("changelog.section.ui.item2")
             ]
         },
         {
-            title: I18n.tr("changelog.section.sidebar.title"),
+            title: I18n.tr("changelog.section.docs.title"),
             items: [
-                I18n.tr("changelog.section.sidebar.item1"),
-                I18n.tr("changelog.section.sidebar.item2"),
-                I18n.tr("changelog.section.sidebar.item3"),
-                I18n.tr("changelog.section.sidebar.item4")
-            ]
-        },
-        {
-            title: I18n.tr("changelog.section.themestyle.title"),
-            items: [
-                I18n.tr("changelog.section.themestyle.item1"),
-                I18n.tr("changelog.section.themestyle.item2"),
-                I18n.tr("changelog.section.themestyle.item3")
-            ]
-        },
-        {
-            title: I18n.tr("changelog.section.update.title"),
-            items: [
-                I18n.tr("changelog.section.update.item1"),
-                I18n.tr("changelog.section.update.item2"),
-                I18n.tr("changelog.section.update.item3"),
-                I18n.tr("changelog.section.update.item4"),
-                I18n.tr("changelog.section.update.item5"),
-                I18n.tr("changelog.section.update.item6")
+                I18n.tr("changelog.section.docs.item1"),
+                I18n.tr("changelog.section.docs.item2"),
+                I18n.tr("changelog.section.docs.item3")
             ]
         }
     ]

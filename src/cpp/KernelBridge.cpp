@@ -1731,6 +1731,11 @@ QPalette KernelBridge::paletteForScheme(bool dark)
         p.setColor(QPalette::Shadow, Qt::black);
         p.setColor(QPalette::HighlightedText, Qt::black);
     }
+
+    // The system accent (QPalette::Highlight / Accent) and the inactive group
+    // come from the platform palette this copy started from, so keep them
+    // untouched: Qt and the OS already keep them in sync (including the
+    // neutral grey used while the window is inactive).
     return p;
 }
 
@@ -1740,8 +1745,18 @@ QColor KernelBridge::baseColor() const { return QGuiApplication::palette().color
 QColor KernelBridge::textColor() const { return QGuiApplication::palette().color(QPalette::Text); }
 QColor KernelBridge::buttonColor() const { return QGuiApplication::palette().color(QPalette::Button); }
 QColor KernelBridge::buttonText() const { return QGuiApplication::palette().color(QPalette::ButtonText); }
-QColor KernelBridge::highlightColor() const { return QGuiApplication::palette().color(QPalette::Highlight); }
-QColor KernelBridge::highlightedTextColor() const { return QGuiApplication::palette().color(QPalette::HighlightedText); }
+QColor KernelBridge::highlightColor() const
+{
+    // Always report the active accent: Theme.primary doubles as a text and
+    // icon colour in QML, and the grey inactive selection colour would be
+    // illegible there. Palette-driven controls still grey out on their own via
+    // the Inactive palette group.
+    return QGuiApplication::palette().color(QPalette::Active, QPalette::Highlight);
+}
+QColor KernelBridge::highlightedTextColor() const
+{
+    return QGuiApplication::palette().color(QPalette::Active, QPalette::HighlightedText);
+}
 QColor KernelBridge::placeholderTextColor() const { return QGuiApplication::palette().color(QPalette::PlaceholderText); }
 QColor KernelBridge::midColor() const { return QGuiApplication::palette().color(QPalette::Mid); }
 QColor KernelBridge::midlightColor() const { return QGuiApplication::palette().color(QPalette::Midlight); }
@@ -1751,6 +1766,16 @@ QColor KernelBridge::shadowColor() const { return QGuiApplication::palette().col
 
 void KernelBridge::applyThemeMode(const QString &mode)
 {
+    // setColorScheme() below can re-enter through the colorSchemeChanged hook;
+    // the palette must not be rebuilt twice for one change.
+    if (m_applyingTheme)
+        return;
+    m_applyingTheme = true;
+    struct ThemeGuard {
+        bool &flag;
+        ~ThemeGuard() { flag = false; }
+    } themeGuard{m_applyingTheme};
+
     // Follow system dark/light switches live. Without this, "follow system"
     // mode never notices the OS theme changing (Windows personalization,
     // macOS appearance, GNOME style): the palette is never rebuilt, so QML
@@ -1779,18 +1804,22 @@ void KernelBridge::applyThemeMode(const QString &mode)
     QGuiApplication::styleHints()->setColorScheme(scheme);
 
     // Resolve the effective scheme: after setColorScheme(Unknown) the platform
-    // theme reports its own scheme. Some themes (GNOME, Windows 10) do not
-    // rebuild the palette from this, so force an explicit palette that keeps
-    // the system accent (QPalette::Highlight).
+    // theme reports its own scheme.
     Qt::ColorScheme effective = QGuiApplication::styleHints()->colorScheme();
     bool dark = effective == Qt::ColorScheme::Dark;
     if (effective == Qt::ColorScheme::Unknown)
         dark = QGuiApplication::palette().color(QPalette::Window).lightness() < 128;
 
-    // Always force our neutral palette: on Linux/Fusion/Windows 10 the platform
-    // does not rebuild QPalette from setColorScheme, so we must set it explicitly
-    // for both light and dark modes.
-    QGuiApplication::setPalette(paletteForScheme(dark));
+    // Platforms that rebuild the palette from setColorScheme (Windows 11,
+    // macOS) already carry the real system accent in QPalette::Highlight and
+    // keep following OS accent / inactive-state changes live. Replacing that
+    // palette with our own copy used to freeze the accent until the next
+    // launch, so only force the neutral palette where the platform did not
+    // react to setColorScheme at all (Windows 10, some Linux themes).
+    const bool platformRebuilt =
+        (QGuiApplication::palette().color(QPalette::Window).lightness() < 128) == dark;
+    if (!platformRebuilt)
+        QGuiApplication::setPalette(paletteForScheme(dark));
 
     // Fusion style in light mode: the dropdown popup uses QPalette::Window as its
     // background, which is 0xf3f3f3 (light gray) here. Override to pure white so
@@ -1817,6 +1846,29 @@ void KernelBridge::applyThemeMode(const QString &mode)
 
     applyWindowTransparency(
         m_settingsManager ? m_settingsManager->value("system/transparency", true).toBool() : true);
+}
+
+void KernelBridge::setMainWindow(QQuickWindow *window)
+{
+    m_mainWindow = window;
+    if (!window)
+        return;
+
+    // Qt's platform theme owns the palette: the accent colour, the light/dark
+    // scheme and the neutral inactive group all come from the OS. When Windows
+    // broadcasts a personalization change the theme refreshes and Qt sends an
+    // ApplicationPaletteChange to the windows; forward it to QML so
+    // kernel.highlight / Theme.primary follow without a restart.
+    window->installEventFilter(this);
+}
+
+bool KernelBridge::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::ApplicationPaletteChange
+        || event->type() == QEvent::PaletteChange) {
+        emit paletteChanged();
+    }
+    return QObject::eventFilter(watched, event);
 }
 
 void KernelBridge::applyWindowTransparency(bool enabled)

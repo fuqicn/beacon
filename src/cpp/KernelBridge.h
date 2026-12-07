@@ -42,6 +42,7 @@ class LauncherMemoryOptimizer;
 
 class QQuickWindow;
 class QQmlEngine;
+class QEvent;
 class QNetworkAccessManager;
 class QNetworkReply;
 
@@ -90,8 +91,15 @@ public:
 
     QString mcDir() const { return m_mcDir; }
     void setMcDir(const QString &dir) { m_mcDir = dir; }
-    void setMainWindow(QQuickWindow *window) { m_mainWindow = window; }
+    // Registers the main window so system palette changes (accent colour,
+    // light/dark, inactive state) are forwarded to QML.
+    void setMainWindow(QQuickWindow *window);
     void setEngine(QQmlEngine *engine) { m_engine = engine; }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+public:
 
 Q_INVOKABLE void setLanguage(const QString &lang);
     Q_INVOKABLE void setColorScheme(bool dark);
@@ -312,6 +320,7 @@ private:
     QString m_modSource = "modrinth";
     bool m_launchCancelled = false;
     bool m_colorSchemeHooked = false;
+    bool m_applyingTheme = false;
     QQuickWindow *m_mainWindow = nullptr;
     QQmlEngine *m_engine = nullptr;
     VersionManager *m_versionManager = nullptr;

@@ -33,8 +33,20 @@ Item {
     // Track which list-item is currently hovered so the highlight can be
     // explicitly cleared when a modal dialog steals mouse focus.
     property int _hoveredItemIndex: -1
-    // Same for category tabs.
+    // Same for category tabs and the top mode tabs.
     property int _hoveredCategoryIndex: -1
+    property int _hoveredModeIndex: -1
+
+    // The Loader deactivates this page (enabled=false) when the user navigates
+    // away; MouseAreas keep their last hover state while hidden, so a hover
+    // tint would still be stuck on the top tabs when coming back.
+    onEnabledChanged: if (!enabled) root.clearHoverState()
+
+    function clearHoverState() {
+        _hoveredItemIndex = -1
+        _hoveredCategoryIndex = -1
+        _hoveredModeIndex = -1
+    }
 
 function selectCategory(index) {
         currentCategory = index
@@ -158,13 +170,21 @@ function selectCategory(index) {
                         Rectangle {
                             anchors.fill: parent
                             radius: Theme.shapeFull
-                            color: mtMouse.containsMouse ? Qt.alpha(palette.placeholderText, 0.15) : "transparent"
+                            // No hover tint on the selected tab: the accent
+                            // pill behind it would turn muddy grey.
+                            color: (index === root._hoveredModeIndex
+                                    && index !== root.modeIndex)
+                                   ? Qt.alpha(palette.placeholderText, 0.15)
+                                   : "transparent"
                         }
                         MouseArea {
                             id: mtMouse
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
+                            onEntered: root._hoveredModeIndex = index
+                            onExited: if (root._hoveredModeIndex === index)
+                                          root._hoveredModeIndex = -1
                             onClicked: root.modeIndex = index
                         }
 
@@ -253,7 +273,10 @@ Item {
                                         Rectangle {
                                             anchors.fill: parent
                                             radius: parent.radius
-                                            color: index === root._hoveredCategoryIndex
+                                            // Skip the tint on the selected tab;
+                                            // it already sits on the accent pill.
+                                            color: (index === root._hoveredCategoryIndex
+                                                    && index !== root.currentCategory)
                                                 ? Qt.alpha(palette.placeholderText, 0.15)
                                                 : "transparent"
                                             Behavior on color {
@@ -615,27 +638,27 @@ Item {
 
     DownloadDialog {
         id: downloadDialog
-        onOpened: { root._hoveredItemIndex = -1; root._hoveredCategoryIndex = -1 }
-        onClosed: { root._hoveredItemIndex = -1; root._hoveredCategoryIndex = -1 }
+        onOpened: root.clearHoverState()
+        onClosed: root.clearHoverState()
     }
 
     // Mod / modpack install dialogs are declared here (outside the StackView
     // pages) so they render like DownloadDialog instead of inside a page.
     ModDownloadDialog {
         id: modDownloadDialog
-        onOpened: { root._hoveredItemIndex = -1; root._hoveredCategoryIndex = -1 }
-        onClosed: { root._hoveredItemIndex = -1; root._hoveredCategoryIndex = -1 }
+        onOpened: root.clearHoverState()
+        onClosed: root.clearHoverState()
     }
 
     ModpackInstallDialog {
         id: modpackInstallDialog
-        onOpened: { root._hoveredItemIndex = -1; root._hoveredCategoryIndex = -1 }
-        onClosed: { root._hoveredItemIndex = -1; root._hoveredCategoryIndex = -1 }
+        onOpened: root.clearHoverState()
+        onClosed: root.clearHoverState()
     }
 
     SearchDownloadDialog {
         id: searchDownloadDialog
-        onOpened: { root._hoveredItemIndex = -1; root._hoveredCategoryIndex = -1 }
-        onClosed: { root._hoveredItemIndex = -1; root._hoveredCategoryIndex = -1 }
+        onOpened: root.clearHoverState()
+        onClosed: root.clearHoverState()
     }
 }

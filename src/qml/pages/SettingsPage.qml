@@ -565,6 +565,12 @@ Item {
 
                         Button {
                             text: I18n.tr("settings.checkUpdate")
+                            // Mouse clicks must not leave the style's focus
+                            // frame (a hard black outline) around the button.
+                            // Qt Quick Controls forces focus on press for any
+                            // policy other than NoFocus, so opt out entirely
+                            // (same as the sidebar and kill buttons).
+                            focusPolicy: Qt.NoFocus
                             enabled: !kernel.checkingUpdate && !kernel.updateDownloading
                             onClicked: {
                                 root.manualChecked = false

@@ -53,7 +53,8 @@ Popup {
             title: I18n.tr("changelog.section.ui.title"),
             items: [
                 I18n.tr("changelog.section.ui.item1"),
-                I18n.tr("changelog.section.ui.item2")
+                I18n.tr("changelog.section.ui.item2"),
+                I18n.tr("changelog.section.ui.item3")
             ]
         },
         {

@@ -675,6 +675,8 @@ Item {
 
     Popup {
         id: restartDialog
+        // Center on the window, not on the page (which sits after the sidebar).
+        parent: Overlay.overlay
         modal: true
         focus: true
         closePolicy: Popup.NoAutoClose
@@ -683,9 +685,6 @@ Item {
         scale: visible ? 1 : 0.92
         Behavior on opacity { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
         Behavior on scale  { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
-        // Use parent (ApplicationWindow) for centre — `window` is sometimes
-        // unavailable inside deeply-nested pages; parent is always the Popup's
-        // parent item, which is the root ApplicationWindow here.
         width: Math.min(parent.width - 64, 420)
         height: restartContentColumn.implicitHeight + 64
         x: Math.round((parent.width - width) / 2)

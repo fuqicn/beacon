@@ -412,6 +412,7 @@
   "changelog.section.ui.title": "Interface fixes",
   "changelog.section.ui.item1": "Fixed the download page's top mode tabs keeping a hover highlight after switching pages or opening a dialog.",
   "changelog.section.ui.item2": "Fixed the \"Check for updates\" button keeping a black focus outline after being clicked.",
+  "changelog.section.ui.item3": "Fixed dialogs appearing off-centre to the right in windows with the sidebar; they are now centred in the window.",
   "changelog.section.docs.title": "Docs and translations",
   "changelog.section.docs.item1": "The README now ships in English, Simplified Chinese, Japanese and French, with a feature overview and UI screenshots.",
   "changelog.section.docs.item2": "Documentation screenshots live in the tracked screenshots directory and are updated with each release.",

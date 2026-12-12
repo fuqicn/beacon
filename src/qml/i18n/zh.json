@@ -412,6 +412,7 @@
   "changelog.section.ui.title": "界面修复",
   "changelog.section.ui.item1": "修复下载页顶部模式标签的悬停高亮在切换页面或打开弹窗后残留的问题。",
   "changelog.section.ui.item2": "修复设置页「检查更新」按钮点击后残留黑色焦点边框的问题。",
+  "changelog.section.ui.item3": "修复弹窗在带侧边栏的窗口中偏右的问题，现在统一在窗口正中显示。",
   "changelog.section.docs.title": "文档与多语言",
   "changelog.section.docs.item1": "README 新增简体中文、日本語、Français 版本，并补充功能介绍与界面截图。",
   "changelog.section.docs.item2": "文档截图统一放入仓库 screenshots 目录，随版本一起更新。",

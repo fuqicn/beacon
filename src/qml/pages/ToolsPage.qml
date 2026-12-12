@@ -141,13 +141,14 @@ Item {
     // Java download version picker
     Popup {
         id: javaPick
-        parent: root
+        // Center on the window, not on the page (which sits after the sidebar).
+        parent: Overlay.overlay
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape
-        x: Math.round((root.width - width) / 2)
-        y: Math.round((root.height - height) / 2)
-        width: Math.min(root.width - 64, 420)
+        x: Math.round((parent.width - width) / 2)
+        y: Math.round((parent.height - height) / 2)
+        width: Math.min(parent.width - 64, 420)
         padding: 24
         background: Rectangle {
             radius: Theme.shapeLarge
@@ -203,13 +204,14 @@ Item {
     // Memory optimization confirm
     Popup {
         id: memOptConfirm
-        parent: root
+        // Center on the window, not on the page (which sits after the sidebar).
+        parent: Overlay.overlay
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape
-        x: Math.round((root.width - width) / 2)
-        y: Math.round((root.height - height) / 2)
-        width: Math.min(root.width - 64, 420)
+        x: Math.round((parent.width - width) / 2)
+        y: Math.round((parent.height - height) / 2)
+        width: Math.min(parent.width - 64, 420)
         padding: 24
         background: Rectangle {
             radius: Theme.shapeLarge

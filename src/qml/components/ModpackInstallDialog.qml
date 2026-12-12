@@ -24,6 +24,10 @@ import QtQuick.Dialogs
 Popup {
     id: root
 
+    // Center on the window, not on the page: pages start to the right of the
+    // sidebar, so centering on the parent item would look off-centre.
+    parent: Overlay.overlay
+
     property var file: ({})
     property string projectName: ""
     property string logoUrl: ""

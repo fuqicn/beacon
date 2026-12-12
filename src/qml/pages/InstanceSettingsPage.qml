@@ -757,6 +757,9 @@ Item {
     Popup {
         id: deleteConfirmPopup
 
+        // Center on the window, not on the page (which sits after the sidebar).
+        parent: Overlay.overlay
+
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape

@@ -417,6 +417,9 @@ window.navigateToPage(5, I18n.tr("instances.settingsSubTitle"))
     Popup {
         id: deleteConfirmPopup
 
+        // Center on the window, not on the page (which sits after the sidebar).
+        parent: Overlay.overlay
+
         property string instanceId: ""
         property string instanceName: ""
 
@@ -483,6 +486,9 @@ window.navigateToPage(5, I18n.tr("instances.settingsSubTitle"))
     // Name input dialog (copy / rename)
     Popup {
         id: namePopup
+
+        // Center on the window, not on the page (which sits after the sidebar).
+        parent: Overlay.overlay
 
         property string instanceId: ""
         property string titleText: ""

@@ -412,6 +412,7 @@
   "changelog.section.ui.title": "インターフェースの修正",
   "changelog.section.ui.item1": "ダウンロードページ上部のモードタブで、ページ切り替えやダイアログ表示後にホバーのハイライトが残る問題を修正しました。",
   "changelog.section.ui.item2": "設定ページの「アップデートを確認」ボタンをクリックした後に黒いフォーカス枠が残る問題を修正しました。",
+  "changelog.section.ui.item3": "サイドバーがあるとダイアログが右にずれて表示される問題を修正し、ウィンドウの中央に表示されるようにしました。",
   "changelog.section.docs.title": "ドキュメントと多言語対応",
   "changelog.section.docs.item1": "README に英語・簡体字中国語・日本語・フランス語の各版を追加し、機能紹介とスクリーンショットを掲載しました。",
   "changelog.section.docs.item2": "ドキュメント用のスクリーンショットはリポジトリの screenshots ディレクトリにまとめ、リリースごとに更新します。",

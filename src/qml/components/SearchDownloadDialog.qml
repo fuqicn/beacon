@@ -24,6 +24,10 @@ import QtQuick.Dialogs
 Popup {
     id: root
 
+    // Center on the window, not on the page: pages start to the right of the
+    // sidebar, so centering on the parent item would look off-centre.
+    parent: Overlay.overlay
+
     property var file: ({})
     property string name: ""
     property string type: "resourcepack"   // resourcepack | shader | datapack
@@ -42,7 +46,8 @@ Popup {
     // 版本不存在警告对话框
     Dialog {
         id: versionNotFoundDialog
-        parent: root
+        // Center on the window, not on the page (which sits after the sidebar).
+        parent: Overlay.overlay
         modal: true
     // Smooth open/close animation (opacity + scale from centre).
     // Gated by Theme.animationsEnabled so users who disable animations in

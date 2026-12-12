@@ -412,6 +412,7 @@
   "changelog.section.ui.title": "Corrections d'interface",
   "changelog.section.ui.item1": "Correction du surlignage de survol des onglets de mode en haut de la page de téléchargement qui restait affiché après un changement de page ou l'ouverture d'une boîte de dialogue.",
   "changelog.section.ui.item2": "Correction du contour de focus noir qui restait sur le bouton « Vérifier les mises à jour » après un clic.",
+  "changelog.section.ui.item3": "Correction des boîtes de dialogue décalées vers la droite à cause de la barre latérale ; elles sont désormais centrées dans la fenêtre.",
   "changelog.section.docs.title": "Documentation et langues",
   "changelog.section.docs.item1": "Le README est désormais disponible en anglais, chinois simplifié, japonais et français, avec une présentation des fonctionnalités et des captures d'écran.",
   "changelog.section.docs.item2": "Les captures d'écran de la documentation sont regroupées dans le dossier screenshots du dépôt et mises à jour à chaque version.",

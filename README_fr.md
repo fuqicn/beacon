@@ -150,7 +150,7 @@ Paquets de sortie :
 | Debian (.deb) | `BeaconLauncher-deb-amd64.deb` | `sudo dpkg -i BeaconLauncher-deb-amd64.deb` |
 | RPM (.rpm) | `BeaconLauncher-redhat-x86_64.rpm` | `sudo dnf install BeaconLauncher-redhat-x86_64.rpm` |
 | Arch (.pkg.tar.zst) | `BeaconLauncher-arch-x86_64.pkg.tar.zst` | `sudo pacman -U BeaconLauncher-arch-x86_64.pkg.tar.zst` |
-| Tarball générique | `beacon-1.0.4-linux-x86_64.tar.gz` | Extrait et exécute `./Beacon` |
+| Tarball générique | `beacon-1.0.5-linux-x86_64.tar.gz` | Extrait et exécute `./Beacon` |
 
 ### Empaquetage Windows (une commande)
 

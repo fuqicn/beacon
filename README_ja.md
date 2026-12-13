@@ -147,7 +147,7 @@ python pack.py --build-dir build-arch
 | Debian (.deb) | `BeaconLauncher-deb-amd64.deb` | `sudo dpkg -i BeaconLauncher-deb-amd64.deb` |
 | RPM (.rpm) | `BeaconLauncher-redhat-x86_64.rpm` | `sudo dnf install BeaconLauncher-redhat-x86_64.rpm` |
 | Arch (.pkg.tar.zst) | `BeaconLauncher-arch-x86_64.pkg.tar.zst` | `sudo pacman -U BeaconLauncher-arch-x86_64.pkg.tar.zst` |
-| 通用 tarball | `beacon-1.0.4-linux-x86_64.tar.gz` | 展開して `./Beacon` を実行 |
+| 通用 tarball | `beacon-1.0.5-linux-x86_64.tar.gz` | 展開して `./Beacon` を実行 |
 
 ### Windows パッケージング（ワンコマンド）
 

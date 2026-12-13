@@ -223,7 +223,7 @@ Item {
                             kernel.setDownloadThreads(value)
                         }
                         HoverHandler { id: dlThreadsHover }
-                        ToolTip.visible: dlThreadsHover.hovered
+                        ToolTip.visible: dlThreadsHover.hovered && root.visible
                         ToolTip.delay: 500
                         ToolTip.text: I18n.tr("download.parallelHint")
                     }
@@ -258,7 +258,7 @@ Item {
                             kernel.setDownloadSource(currentValue)
                         }
                         HoverHandler { id: dlSourceHover }
-                        ToolTip.visible: dlSourceHover.hovered
+                        ToolTip.visible: dlSourceHover.hovered && root.visible
                         ToolTip.delay: 500
                         ToolTip.text: I18n.tr("download.source.hint")
                     }
@@ -327,7 +327,7 @@ Item {
                             kernel.settingsManager.setValue("launch/isolationPolicy", currentValue)
                         }
                         HoverHandler { id: isoPolicyHover }
-                        ToolTip.visible: isoPolicyHover.hovered
+                        ToolTip.visible: isoPolicyHover.hovered && root.visible
                         ToolTip.delay: 500
                         ToolTip.text: I18n.tr("settings.isolationPolicyHint")
                     }
@@ -368,7 +368,7 @@ Item {
                                 Theme.setThemeMode("light")
                         }
                         HoverHandler { id: themeFollowHover }
-                        ToolTip.visible: themeFollowHover.hovered
+                        ToolTip.visible: themeFollowHover.hovered && root.visible
                         ToolTip.delay: 500
                         ToolTip.text: I18n.tr("theme.followSystem")
                     }
@@ -441,7 +441,7 @@ Item {
                                 restartNeeded = true
                             }
                             HoverHandler { id: styleHover }
-                            ToolTip.visible: styleHover.hovered
+                            ToolTip.visible: styleHover.hovered && root.visible
                             ToolTip.delay: 500
                             ToolTip.text: I18n.tr("settings.styleHint")
                         }
@@ -623,7 +623,7 @@ Item {
                             restartNeeded = true
                         }
                         HoverHandler { id: langHover }
-                        ToolTip.visible: langHover.hovered
+                        ToolTip.visible: langHover.hovered && root.visible
                         ToolTip.delay: 500
                         ToolTip.text: I18n.tr("settings.languageNote")
                     }

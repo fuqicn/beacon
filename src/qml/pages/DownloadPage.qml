@@ -30,23 +30,12 @@ Item {
     property bool loading: false
 
     property int modeIndex: 0
-    // Track which list-item is currently hovered so the highlight can be
-    // explicitly cleared when a modal dialog steals mouse focus.
-    property int _hoveredItemIndex: -1
-    // Same for category tabs and the top mode tabs.
-    property int _hoveredCategoryIndex: -1
-    property int _hoveredModeIndex: -1
 
-    // The Loader deactivates this page (enabled=false) when the user navigates
-    // away; MouseAreas keep their last hover state while hidden, so a hover
-    // tint would still be stuck on the top tabs when coming back.
-    onEnabledChanged: if (!enabled) root.clearHoverState()
-
-    function clearHoverState() {
-        _hoveredItemIndex = -1
-        _hoveredCategoryIndex = -1
-        _hoveredModeIndex = -1
-    }
+    // Hover highlights in this page are read straight from each control's own
+    // MouseArea.containsMouse. Tracking a single "hovered index" on the page
+    // instead was fragile: Qt may deliver the enter of the new tab before the
+    // leave of the old one, and the leave then reset the index to -1, so hover
+    // silently did nothing while moving between tabs/rows.
 
 function selectCategory(index) {
         currentCategory = index
@@ -122,7 +111,10 @@ function selectCategory(index) {
             id: modeBar
             Layout.fillWidth: true
             Layout.leftMargin: 12
-            height: 34
+            // Slightly taller than the old 34 px bar: the hover/click target
+            // felt cramped, especially with six narrow tabs in a row.
+            readonly property int tabHeight: 38
+            height: tabHeight
 
             // Six tabs must fit side by side at the minimum window width, so
             // the width is derived from the available space instead of being
@@ -135,7 +127,7 @@ function selectCategory(index) {
                 x: root.modeIndex * (modeBar.tabWidth + 8)
                 y: 0
                 width: modeBar.tabWidth
-                height: 34
+                height: modeBar.tabHeight
                 radius: Theme.shapeFull
                 color: Qt.alpha(Theme.primary, 0.15)
                 z: -1
@@ -165,26 +157,31 @@ function selectCategory(index) {
                     ]
                     delegate: Item {
                         width: modeBar.tabWidth
-                        height: 34
+                        height: modeBar.tabHeight
 
                         Rectangle {
                             anchors.fill: parent
                             radius: Theme.shapeFull
                             // No hover tint on the selected tab: the accent
                             // pill behind it would turn muddy grey.
-                            color: (index === root._hoveredModeIndex
+                            color: (mtMouse.containsMouse
                                     && index !== root.modeIndex)
                                    ? Qt.alpha(palette.placeholderText, 0.15)
                                    : "transparent"
                         }
                         MouseArea {
                             id: mtMouse
+                            // Extend the hover area into the 8 px gap between
+                            // tabs (negative margins overlap the neighbours;
+                            // the later tab wins in the overlap) so the bar no
+                            // longer requires pixel-accurate hovering.
                             anchors.fill: parent
+                            anchors.leftMargin: -4
+                            anchors.rightMargin: -4
+                            anchors.topMargin: -4
+                            anchors.bottomMargin: -4
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onEntered: root._hoveredModeIndex = index
-                            onExited: if (root._hoveredModeIndex === index)
-                                          root._hoveredModeIndex = -1
                             onClicked: root.modeIndex = index
                         }
 
@@ -275,7 +272,7 @@ Item {
                                             radius: parent.radius
                                             // Skip the tint on the selected tab;
                                             // it already sits on the accent pill.
-                                            color: (index === root._hoveredCategoryIndex
+                                            color: (catMouse.containsMouse
                                                     && index !== root.currentCategory)
                                                 ? Qt.alpha(palette.placeholderText, 0.15)
                                                 : "transparent"
@@ -299,8 +296,6 @@ Item {
                                              anchors.fill: parent
                                              hoverEnabled: true
                                              cursorShape: Qt.PointingHandCursor
-                                             onEntered: root._hoveredCategoryIndex = index
-                                             onExited: root._hoveredCategoryIndex = -1
                                              onClicked: root.selectCategory(index)
                                          }
                                     }
@@ -348,11 +343,6 @@ Item {
                             model: filteredVersions
                             clip: true
 
-                            // Hover isn't re-evaluated while delegates slide
-                            // under a stationary pointer; drop the highlight so
-                            // it can't stick to a different row after scrolling.
-                            onContentYChanged: root._hoveredItemIndex = -1
-
                             ScrollBar.vertical: OverlayScrollBar {
                                 followAlways: true
                                 policy: Theme.alwaysScrollbars ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
@@ -372,8 +362,15 @@ Item {
                                 width: versionListView.width
                                 height: 48
                                 radius: Theme.shapeSmall
-                                color: index === root._hoveredItemIndex
-                                       ? Qt.alpha(Theme.primary, 0.08)
+                                // Neutral hover (not an accent wash): this row
+                                // is also reachable by the category pills above
+                                // it, so a bluish tint read like a selection
+                                // that never cleared. Qt re-evaluates hover on
+                                // delegate moves (frame-sync hover), so
+                                // containsMouse is also correct while the list
+                                // scrolls under a still pointer.
+                                color: rowMouse.containsMouse
+                                       ? Theme.surfaceContainerHigh
                                        : "transparent"
 
                                 RowLayout {
@@ -415,12 +412,10 @@ Item {
                                 }
 
                                 MouseArea {
-                                    id: mouseArea
+                                    id: rowMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onEntered: root._hoveredItemIndex = index
-                                    onExited: root._hoveredItemIndex = -1
                                     onClicked: {
                                         downloadDialog.versionId = modelData.id
                                         downloadDialog.versionType = modelData.type
@@ -638,27 +633,19 @@ Item {
 
     DownloadDialog {
         id: downloadDialog
-        onOpened: root.clearHoverState()
-        onClosed: root.clearHoverState()
     }
 
     // Mod / modpack install dialogs are declared here (outside the StackView
     // pages) so they render like DownloadDialog instead of inside a page.
     ModDownloadDialog {
         id: modDownloadDialog
-        onOpened: root.clearHoverState()
-        onClosed: root.clearHoverState()
     }
 
     ModpackInstallDialog {
         id: modpackInstallDialog
-        onOpened: root.clearHoverState()
-        onClosed: root.clearHoverState()
     }
 
     SearchDownloadDialog {
         id: searchDownloadDialog
-        onOpened: root.clearHoverState()
-        onClosed: root.clearHoverState()
     }
 }

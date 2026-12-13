@@ -460,6 +460,12 @@ ApplicationWindow {
                     anchors.fill: parent
                     active: false
                     asynchronous: true
+                    // Qt 6 delivers hover events even to disabled items, so a
+                    // page that is only enabled=false keeps stealing hover and
+                    // popping its ToolTips over the page below. Only an
+                    // invisible item is skipped by hit-testing; the opacity
+                    // animation still fades the outgoing page out first.
+                    visible: opacity > 0
                     opacity: 0
                     enabled: false
                     Behavior on opacity { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200 } }
@@ -472,6 +478,8 @@ ApplicationWindow {
                     anchors.fill: parent
                     active: false
                     asynchronous: true
+                    // Disabled pages still receive hover in Qt 6 (see page0).
+                    visible: opacity > 0
                     opacity: 0
                     enabled: false
                     Behavior on opacity { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200 } }
@@ -484,6 +492,8 @@ ApplicationWindow {
                     anchors.fill: parent
                     active: false
                     asynchronous: true
+                    // Disabled pages still receive hover in Qt 6 (see page0).
+                    visible: opacity > 0
                     opacity: 0
                     enabled: false
                     Behavior on opacity { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200 } }
@@ -496,6 +506,8 @@ ApplicationWindow {
                     anchors.fill: parent
                     active: false
                     asynchronous: true
+                    // Disabled pages still receive hover in Qt 6 (see page0).
+                    visible: opacity > 0
                     opacity: 0
                     enabled: false
                     Behavior on opacity { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200 } }
@@ -508,6 +520,8 @@ ApplicationWindow {
                     anchors.fill: parent
                     active: false
                     asynchronous: true
+                    // Disabled pages still receive hover in Qt 6 (see page0).
+                    visible: opacity > 0
                     opacity: 0
                     enabled: false
                     Behavior on opacity { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200 } }
@@ -520,6 +534,8 @@ ApplicationWindow {
                     anchors.fill: parent
                     active: false
                     asynchronous: true
+                    // Disabled pages still receive hover in Qt 6 (see page0).
+                    visible: opacity > 0
                     opacity: 0
                     enabled: false
                     Behavior on opacity { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200 } }
@@ -532,6 +548,8 @@ ApplicationWindow {
                     anchors.fill: parent
                     active: false
                     asynchronous: true
+                    // Disabled pages still receive hover in Qt 6 (see page0).
+                    visible: opacity > 0
                     opacity: 0
                     enabled: false
                     Behavior on opacity { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200 } }

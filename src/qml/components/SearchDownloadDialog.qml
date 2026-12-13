@@ -36,12 +36,20 @@ Popup {
     signal installed(string message)
     signal confirmInstall(string dir)
 
-    readonly property bool fileReady: root.file
-                                      && root.file.fileName
-                                      && root.file.downloadUrl
+    readonly property bool fileReady: !!(root.file
+                                         && root.file.fileName
+                                         && root.file.downloadUrl)
 
     // 当前选中的实例
     property int selectedInstIndex: -1
+
+    // Seed the target dir / combo selection. The ComboBox deliberately has no
+    // currentIndex binding (it would loop with onCurrentIndexChanged).
+    onOpened: {
+        if (!root.targetDir)
+            root.targetDir = kernel.instanceManager.currentRootDir || kernel.mcDir
+        Qt.callLater(instCombo.syncFromState)
+    }
 
     // 版本不存在警告对话框
     Dialog {
@@ -49,15 +57,15 @@ Popup {
         // Center on the window, not on the page (which sits after the sidebar).
         parent: Overlay.overlay
         modal: true
-    // Smooth open/close animation (opacity + scale from centre).
-    // Gated by Theme.animationsEnabled so users who disable animations in
-    // settings still get instant switches.
-    opacity: visible ? 1 : 0
-    scale: visible ? 1 : 0.92
-    Behavior on opacity { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
-    Behavior on scale  { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+        // Smooth open/close animation (opacity + scale from centre).
+        // Gated by Theme.animationsEnabled so users who disable animations in
+        // settings still get instant switches.
+        opacity: visible ? 1 : 0
+        scale: visible ? 1 : 0.92
+        Behavior on opacity { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+        Behavior on scale  { enabled: Theme.animationsEnabled; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
 
-        title: I18n.tr("searchResource.versionNotFound").replace("%1", "")
+        title: I18n.tr("searchResource.versionNotFound")
         standardButtons: Dialog.Cancel | Dialog.Ok
         closePolicy: Popup.CloseOnEscape
 
@@ -168,8 +176,14 @@ Popup {
                     id: instCombo
                     Layout.fillWidth: true
                     model: _dirModel
-                    currentIndex: _findCurrentIndex()
-                    enabled: true
+
+                    // No `currentIndex: _findCurrentIndex()` binding: the
+                    // onCurrentIndexChanged handler below writes targetDir,
+                    // which _findCurrentIndex() reads back, so the two kept
+                    // re-triggering each other ("Binding loop detected for
+                    // property currentIndex"). Sync imperatively instead, on
+                    // open and whenever the dir list (row count) changes.
+                    onCountChanged: syncFromState()
 
                     // Known dirs + "Other..." sentinel at the end
                     readonly property var _dirModel: {
@@ -188,6 +202,15 @@ Popup {
                             if (dirs[i] === current) return i
                         }
                         return dirs.length  // "Other..." row
+                    }
+
+                    // Select the row matching the current target dir without
+                    // triggering a change handler loop (assigning the same
+                    // index is a no-op and the handler ignores "Other...").
+                    function syncFromState() {
+                        var idx = _findCurrentIndex()
+                        if (idx !== currentIndex)
+                            currentIndex = idx
                     }
 
                     onCurrentIndexChanged: {

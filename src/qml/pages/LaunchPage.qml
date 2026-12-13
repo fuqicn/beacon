@@ -292,7 +292,12 @@ Component.onCompleted: {
                 // HoverHandler on the row itself: a backdrop MouseArea would lose
                 // hover as soon as the pointer moves onto the switch/delete
                 // buttons (only the topmost MouseArea receives hover events).
-                HoverHandler { id: rowHover }
+                HoverHandler {
+                    id: rowHover
+                    // Disabled items still receive hover in Qt 6; stop the
+                    // handler while the page is not the active one.
+                    enabled: root.visible && root.enabled
+                }
             }
         }
 

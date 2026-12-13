@@ -25,8 +25,6 @@ import "../components"
 Item {
     id: root
 
-    property int hoveredIndex: -1
-
     FolderDialog {
         id: folderDialog
         currentFolder: "file:///" + (kernel.instanceManager.currentRootDir || kernel.mcDir)
@@ -168,7 +166,11 @@ Item {
                     }
 
                     ToolTip {
-                        visible: maDir.containsMouse
+                        // Also require the page to be visible: hover events can
+                        // arrive while the page is faded out (disabled items
+                        // still receive them), which used to leave this tooltip
+                        // floating over the next page.
+                        visible: maDir.containsMouse && root.visible
                         text: modelData
                         delay: 300
                     }
@@ -194,11 +196,6 @@ Item {
             model: kernel.instanceManager.instances
             spacing: 8
 
-            // Hover isn't re-evaluated when delegates slide under a stationary
-            // pointer, so clear the tracked index whenever the list scrolls.
-            onContentYChanged: root.hoveredIndex = -1
-            onCountChanged: root.hoveredIndex = -1
-
             ScrollBar.vertical: OverlayScrollBar {
                 followAlways: true
                 policy: Theme.alwaysScrollbars ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
@@ -210,21 +207,37 @@ Item {
                 width: listView.width
                 height: 72
                 radius: Theme.shapeLarge
-                color: modelData.id === kernel.instanceManager.selectedId
-                       ? Qt.alpha(Theme.primary, 0.12)
-                       : (rowHover.hovered ? Theme.surfaceContainerHigh : Theme.surfaceContainer)
+                // Hover is read straight from the row's own handler. A
+                // page-wide "hoveredIndex" was clobbered by the leave of the
+                // previous row (Qt can deliver enter-before-leave), which made
+                // the highlight and the action buttons flicker or never show.
+                color: rowHover.hovered ? Theme.surfaceContainerHigh
+                                        : Theme.surfaceContainer
                 border.color: modelData.id === kernel.instanceManager.selectedId
-                              ? Qt.alpha(Theme.primary, 0.3)
+                              ? Qt.alpha(Theme.primary, 0.35)
                               : "transparent"
                 border.width: 1
 
-                // HoverHandler instead of a full-size MouseArea: hover events are
-                // only delivered to the topmost MouseArea, so an overlay would
-                // swallow the gear/trash buttons' hover. A handler on the row
-                // item keeps the whole row (and its children) hovered.
+                // Selection is marked by this accent bar (plus the border)
+                // instead of an accent-filled row: the fill made the first
+                // row — selected by default — look permanently hovered.
+                Rectangle {
+                    x: 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 3
+                    height: 40
+                    radius: 1.5
+                    color: Theme.primary
+                    visible: modelData.id === kernel.instanceManager.selectedId
+                }
+
+                // HoverHandler instead of a full-size MouseArea: a MouseArea
+                // would swallow hover before it reaches the gear/trash buttons.
                 HoverHandler {
                     id: rowHover
-                    onHoveredChanged: root.hoveredIndex = rowHover.hovered ? index : -1
+                    // Disabled items still receive hover in Qt 6; stop the
+                    // handler while the page is not the active one.
+                    enabled: root.visible && root.enabled
                 }
 
                 RowLayout {
@@ -341,8 +354,8 @@ Item {
                     // Keep the (opacity-0) buttons from receiving clicks when
                     // the row is not hovered. The row handler above re-enables
                     // them as soon as the pointer enters the row.
-                    enabled: root.hoveredIndex === index
-                    opacity: root.hoveredIndex === index ? 1.0 : 0.0
+                    enabled: rowHover.hovered
+                    opacity: rowHover.hovered ? 1.0 : 0.0
                     Behavior on opacity { NumberAnimation { duration: 150 } }
 
                     Rectangle {
@@ -431,8 +444,6 @@ window.navigateToPage(5, I18n.tr("instances.settingsSubTitle"))
         width: Math.min(parent.width - 64, 420)
         padding: 24
 
-        onOpened: root.hoveredIndex = -1
-
         background: Rectangle {
             radius: Theme.shapeLarge
             color: palette.window
@@ -503,7 +514,7 @@ window.navigateToPage(5, I18n.tr("instances.settingsSubTitle"))
         width: Math.min(parent.width - 64, 420)
         padding: 24
 
-        onOpened: { nameField.forceActiveFocus(); root.hoveredIndex = -1 }
+        onOpened: nameField.forceActiveFocus()
 
         background: Rectangle {
             radius: Theme.shapeLarge

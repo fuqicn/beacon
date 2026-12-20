@@ -44,7 +44,7 @@ public:
 
     bool loading() const { return m_loading; }
     QString latestRelease() const { return QString::fromUtf8(m_manifest.latest_release); }
-    QString latestSnapshot() const { return QString::fromUtf8(m_manifest.latest_snapshot); }
+    QString latestSnapshot() const;
     int versionCount() const { return m_manifest.count; }
 
     Q_INVOKABLE void fetchManifest(const QString &mirror = QString());

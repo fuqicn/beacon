@@ -13,13 +13,27 @@ extern "C" {
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkRequest>
 #include <QtNetwork/QNetworkReply>
+#include <QtNetwork/QNetworkProxy>
+#include <QtNetwork/QNetworkProxyFactory>
 #include <QtCore/QEventLoop>
 #include <QtCore/QTimer>
 #include <QtCore/QThread>
 #include <QtCore/QUrl>
 #include <QtCore/QByteArray>
-#include <QtNetwork/QNetworkProxy>
 #include "mc_download_qt.h"
+
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <future>
+#include <mutex>
+#include <queue>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
 
 static char g_qt_argv0[256] = "opencode-launcher";
 static char *g_qt_argv[] = { g_qt_argv0, nullptr };
@@ -32,11 +46,77 @@ static int g_qt_argc = 1;
 static char g_global_ua[256] = "";
 static char g_global_ua_active_flag = 0;
 
-static QNetworkAccessManager *get_nam(void) {
-    thread_local QNetworkAccessManager *nam = nullptr;
-    if (!nam) nam = new QNetworkAccessManager();
-    return nam;
+static std::mutex g_qt_init_mtx;
+
+static void ensure_qt(void) {
+    std::lock_guard<std::mutex> lk(g_qt_init_mtx);
+    if (!QCoreApplication::instance()) {
+        static QCoreApplication *app = new QCoreApplication(g_qt_argc, g_qt_argv);
+        (void)app;
+    }
+    static bool proxy_init = false;
+    if (!proxy_init) {
+        // Respect OS / environment proxy configuration by default (matching curl).
+        QNetworkProxyFactory::setUseSystemConfiguration(true);
+        proxy_init = true;
+    }
 }
+
+namespace {
+
+// Persistent worker pool owning long-lived QNetworkAccessManager instances.
+// Running Qt HTTP requests on persistent threads keeps TCP/TLS connections warm
+// and avoids Qt's slow QNetworkAccessManager/QHttpThreadDelegate teardown when
+// short-lived caller threads (std::thread) exit.
+class HttpWorkerPool {
+public:
+    explicit HttpWorkerPool(size_t n) {
+        ensure_qt();
+        m_workers.reserve(n);
+        for (size_t i = 0; i < n; ++i) {
+            m_workers.emplace_back([this]() { worker_loop(); });
+            m_workers.back().detach();
+        }
+    }
+
+    std::future<McHttpResponse *> submit(std::function<McHttpResponse *(QNetworkAccessManager *)> fn) {
+        auto task = std::make_shared<std::packaged_task<McHttpResponse *(QNetworkAccessManager *)>>(std::move(fn));
+        auto fut = task->get_future();
+        {
+            std::lock_guard<std::mutex> lk(m_mtx);
+            m_tasks.emplace([task](QNetworkAccessManager *nam) { (*task)(nam); });
+        }
+        m_cv.notify_one();
+        return fut;
+    }
+
+private:
+    void worker_loop() {
+        auto *nam = new QNetworkAccessManager();
+        for (;;) {
+            std::function<void(QNetworkAccessManager *)> task;
+            {
+                std::unique_lock<std::mutex> lk(m_mtx);
+                m_cv.wait(lk, [this]() { return !m_tasks.empty(); });
+                task = std::move(m_tasks.front());
+                m_tasks.pop();
+            }
+            task(nam);
+        }
+    }
+
+    std::mutex m_mtx;
+    std::condition_variable m_cv;
+    std::queue<std::function<void(QNetworkAccessManager *)>> m_tasks;
+    std::vector<std::thread> m_workers;
+};
+
+static HttpWorkerPool *http_pool() {
+    static HttpWorkerPool *pool = new HttpWorkerPool(16);
+    return pool;
+}
+
+} // namespace
 
 extern "C" void mc_http_set_global_user_agent(const char *user_agent) {
     if (user_agent) {
@@ -53,15 +133,7 @@ extern "C" void mc_http_set_global_user_agent(const char *user_agent) {
 // to suppress the header), else the per-client value.
 static const char *resolve_ua(const HttpClient *client) {
     if (g_global_ua_active_flag) return g_global_ua;
-    return client->user_agent;
-}
-
-static void ensure_qt(void) {
-    if (!QCoreApplication::instance()) {
-        static QCoreApplication *app = new QCoreApplication(g_qt_argc, g_qt_argv);
-        (void)app;
-    }
-    get_nam();
+    return client ? client->user_agent : "";
 }
 
 extern "C" void mc_http_init(HttpClient *client) {
@@ -74,6 +146,7 @@ extern "C" void mc_http_init(HttpClient *client) {
 extern "C" void mc_http_set_proxy(HttpClient *client, const char *host, int port) {
     if (!client || !host) return;
     strncpy(client->proxy_host, host, sizeof(client->proxy_host) - 1);
+    client->proxy_host[sizeof(client->proxy_host) - 1] = '\0';
     client->proxy_port = port;
     client->use_proxy = 1;
 }
@@ -93,101 +166,122 @@ extern "C" const char *mc_http_default_user_agent(void) {
     return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 }
 
-static McHttpResponse *do_request(HttpClient *client, const char *url,
-    const char *method, const char *content_type, const unsigned char *body, size_t body_len,
-    const char **extra_headers, int header_count)
+static McHttpResponse *execute_qt_request(
+    QNetworkAccessManager *nam,
+    const std::string &url,
+    const std::string &method,
+    const std::string &content_type,
+    const std::string &body,
+    const std::vector<std::pair<std::string, std::string>> &headers,
+    const std::string &ua,
+    bool use_proxy,
+    const std::string &proxy_host,
+    int proxy_port,
+    int timeout_ms)
 {
     McHttpResponse *resp = (McHttpResponse *)calloc(1, sizeof(McHttpResponse));
     if (!resp) return NULL;
 
-    ensure_qt();
-
-    QUrl qurl(QString::fromUtf8(url));
+    QUrl qurl(QString::fromUtf8(url.c_str(), (int)url.size()));
     if (!qurl.isValid()) {
-        snprintf(resp->error, sizeof(resp->error), "Invalid URL: %s", url);
+        snprintf(resp->error, sizeof(resp->error), "Invalid URL: %s", url.c_str());
         return resp;
     }
 
     QNetworkRequest req(qurl);
-    const char *ua = resolve_ua(client);
-    if (ua && ua[0])
-        req.setRawHeader("User-Agent", QByteArray(ua));
+    req.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    if (!ua.empty())
+        req.setRawHeader("User-Agent", QByteArray(ua.data(), (int)ua.size()));
     req.setRawHeader("Accept", "*/*");
-    req.setTransferTimeout(client->timeout_ms);
+    req.setTransferTimeout(timeout_ms);
 
-    if (client->use_proxy) {
+    if (use_proxy && !proxy_host.empty()) {
         QNetworkProxy proxy(QNetworkProxy::HttpProxy,
-            QString::fromUtf8(client->proxy_host), client->proxy_port);
-        get_nam()->setProxy(proxy);
+            QString::fromUtf8(proxy_host.c_str(), (int)proxy_host.size()),
+            (quint16)proxy_port);
+        nam->setProxy(proxy);
     } else {
-        get_nam()->setProxy(QNetworkProxy::NoProxy);
+        nam->setProxy(QNetworkProxy::DefaultProxy);
     }
 
-    for (int i = 0; i < header_count && extra_headers && extra_headers[i]; i++) {
-        const char *h = extra_headers[i];
-        const char *colon = strchr(h, ':');
-        if (colon) {
-            QByteArray name = QByteArray(h, colon - h).trimmed();
-            QByteArray value = QByteArray(colon + 1).trimmed();
-            req.setRawHeader(name, value);
-        }
+    for (const auto &kv : headers) {
+        req.setRawHeader(QByteArray(kv.first.data(), (int)kv.first.size()),
+                         QByteArray(kv.second.data(), (int)kv.second.size()));
     }
 
     QNetworkReply *reply = nullptr;
-    if (strcmp(method, "GET") == 0) {
-        reply = get_nam()->get(req);
-    } else if (strcmp(method, "HEAD") == 0) {
-        reply = get_nam()->head(req);
-    } else if (strcmp(method, "POST") == 0) {
-        QByteArray postBody;
-        if (body && body_len > 0)
-            postBody = QByteArray((const char *)body, body_len);
-        if (content_type)
-            req.setHeader(QNetworkRequest::ContentTypeHeader, QString::fromUtf8(content_type));
-        reply = get_nam()->post(req, postBody);
+    if (method == "GET") {
+        reply = nam->get(req);
+    } else if (method == "HEAD") {
+        reply = nam->head(req);
+    } else if (method == "POST") {
+        QByteArray postBody(body.data(), (int)body.size());
+        if (!content_type.empty())
+            req.setHeader(QNetworkRequest::ContentTypeHeader,
+                          QString::fromUtf8(content_type.c_str(), (int)content_type.size()));
+        reply = nam->post(req, postBody);
     } else {
-        snprintf(resp->error, sizeof(resp->error), "Unsupported method: %s", method);
+        snprintf(resp->error, sizeof(resp->error), "Unsupported method: %s", method.c_str());
         return resp;
     }
 
     QEventLoop loop;
     QTimer timer;
     QTimer cancel_timer;
+    bool cancelled = false;
+    bool timed_out = false;
     cancel_timer.setInterval(100);
-    QObject::connect(&cancel_timer, &QTimer::timeout, [&loop]() {
-        if (mc_qt_download_cancel()) loop.quit();
+    QMetaObject::Connection cc = QObject::connect(&cancel_timer, &QTimer::timeout, [&loop, &cancelled]() {
+        if (mc_qt_download_cancel()) {
+            cancelled = true;
+            loop.quit();
+        }
     });
     cancel_timer.start();
     timer.setSingleShot(true);
-    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-    QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
-    timer.start(client->timeout_ms);
+    QMetaObject::Connection fc = QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    QMetaObject::Connection tc = QObject::connect(&timer, &QTimer::timeout, [&loop, &timed_out]() {
+        timed_out = true;
+        loop.quit();
+    });
+    timer.start(timeout_ms);
     loop.exec();
 
-    if (mc_qt_download_cancel()) {
-        reply->abort();
+    cancel_timer.stop();
+    timer.stop();
+    QObject::disconnect(cc);
+    QObject::disconnect(fc);
+    QObject::disconnect(tc);
+
+    if (cancelled || mc_qt_download_cancel()) {
+        if (reply->isOpen()) reply->abort();
         snprintf(resp->error, sizeof(resp->error), "Request cancelled");
         delete reply;
         return resp;
     }
-    cancel_timer.stop();
 
-    if (!timer.isActive()) {
-        reply->abort();
-        snprintf(resp->error, sizeof(resp->error), "Request timed out after %d ms", client->timeout_ms);
+    if (timed_out) {
+        if (reply->isOpen()) reply->abort();
+        snprintf(resp->error, sizeof(resp->error), "Request timed out after %d ms", timeout_ms);
         delete reply;
         return resp;
     }
-    timer.stop();
 
     // ALWAYS read the response body, even on HTTP errors (4xx/5xx).
     // The server may include JSON error details in the body.
-    QByteArray data = reply->readAll();
-    resp->data_len = data.size();
+    QByteArray data;
+    if (reply->isOpen()) {
+        data = reply->readAll();
+    }
+    resp->data_len = (size_t)data.size();
     resp->data = (char *)malloc(resp->data_len + 1);
     if (resp->data) {
-        memcpy(resp->data, data.constData(), resp->data_len);
+        if (resp->data_len > 0)
+            memcpy(resp->data, data.constData(), resp->data_len);
         resp->data[resp->data_len] = '\0';
+    } else {
+        resp->data_len = 0;
     }
 
     resp->status_code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -200,12 +294,62 @@ static McHttpResponse *do_request(HttpClient *client, const char *url,
     }
 
     // If status_code is valid (HTTP response received), treat as success
-    // so callers can inspect the body even on 4xx/5xx
+    // so callers can inspect the body even on 4xx/5xx.
     if (resp->status_code != 0)
         resp->success = 1;
 
     delete reply;
     return resp;
+}
+
+static McHttpResponse *do_request(HttpClient *client, const char *url,
+    const char *method, const char *content_type, const unsigned char *body, size_t body_len,
+    const char **extra_headers, int header_count)
+{
+    if (!url || !method) {
+        McHttpResponse *resp = (McHttpResponse *)calloc(1, sizeof(McHttpResponse));
+        if (resp) snprintf(resp->error, sizeof(resp->error), "Invalid request");
+        return resp;
+    }
+
+    std::string url_s(url);
+    std::string method_s(method);
+    std::string ct_s = content_type ? std::string(content_type) : std::string();
+    std::string body_s = (body && body_len > 0) ? std::string((const char *)body, body_len) : std::string();
+    const char *ua_raw = resolve_ua(client);
+    std::string ua_s = (ua_raw && ua_raw[0]) ? std::string(ua_raw) : std::string();
+    bool use_proxy = client && client->use_proxy && client->proxy_host[0];
+    std::string proxy_host = use_proxy ? std::string(client->proxy_host) : std::string();
+    int proxy_port = use_proxy ? client->proxy_port : 0;
+    int timeout_ms = (client && client->timeout_ms > 0) ? client->timeout_ms : 30000;
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    for (int i = 0; i < header_count && extra_headers && extra_headers[i]; i++) {
+        const char *h = extra_headers[i];
+        const char *colon = strchr(h, ':');
+        if (!colon) continue;
+        QByteArray name = QByteArray(h, (int)(colon - h)).trimmed();
+        QByteArray value = QByteArray(colon + 1).trimmed();
+        headers.emplace_back(std::string(name.constData(), (size_t)name.size()),
+                             std::string(value.constData(), (size_t)value.size()));
+    }
+
+    auto fut = http_pool()->submit(
+        [url_s = std::move(url_s),
+         method_s = std::move(method_s),
+         ct_s = std::move(ct_s),
+         body_s = std::move(body_s),
+         headers = std::move(headers),
+         ua_s = std::move(ua_s),
+         use_proxy,
+         proxy_host = std::move(proxy_host),
+         proxy_port,
+         timeout_ms](QNetworkAccessManager *nam) {
+            return execute_qt_request(nam, url_s, method_s, ct_s, body_s,
+                                      headers, ua_s, use_proxy, proxy_host,
+                                      proxy_port, timeout_ms);
+        });
+    return fut.get();
 }
 
 extern "C" McHttpResponse *mc_http_get(HttpClient *client, const char *url) {
@@ -240,5 +384,5 @@ extern "C" void mc_http_response_free(McHttpResponse *resp) {
 }
 
 extern "C" void mc_http_sleep(int ms) {
-    QThread::msleep(ms);
+    if (ms > 0) QThread::msleep((unsigned long)ms);
 }

@@ -646,10 +646,18 @@ Item {
                     id: aboutInner
                     anchors.fill: parent
                     anchors.margins: 16
+                    spacing: 4
                     Text {
                         text: I18n.tr("settings.version")
                         font.pixelSize: 13; color: palette.placeholderText
                         lineHeight: 1.4
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: I18n.tr("settings.kernelVersion").replace("%1", kernel.kernelVersion)
+                        font.pixelSize: 11
+                        color: palette.placeholderText
+                        elide: Text.ElideRight
                     }
                 }
             }

@@ -33,6 +33,10 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #include <algorithm>
 #include <chrono>
 #include <thread>
@@ -107,7 +111,7 @@ int mc_qt_download_cancel(void) {
 }
 
 static int g_thread_limit = 64;
-static int g_max_pieces = 4;
+static int g_max_pieces = 16;
 
 void mc_qt_download_set_thread_limit(int n) {
     if (n < 1) n = 1;
@@ -326,13 +330,91 @@ void mc_qt_dns_prefetch(void) {
 // file — millions of failed syscalls over a large asset batch.
 #define MAX_CHUNKS 64
 
-static void clean_temp(const char *path) {
-    for (int i = 0; i < MAX_CHUNKS; i++) {
-        char p[2048]; snprintf(p,sizeof(p),"%s.chunk.%d",path,i);
-        QFile::remove(QString::fromUtf8(p));
+// Narrow fopen() on Windows goes through the ANSI codepage and fails (or
+// creates garbled names) for UTF-8 paths. Open through the UTF-16 API when
+// non-ASCII bytes are present; keep the fast path for ASCII names.
+static FILE *open_utf8(const char *path, const char *mode) {
+    bool ascii = true;
+    for (const unsigned char *p = (const unsigned char *)path; *p; p++) {
+        if (*p >= 0x80) { ascii = false; break; }
     }
-    char t[2048]; snprintf(t,sizeof(t),"%s%s",path,".downloading");
-    QFile::remove(QString::fromUtf8(t));
+#ifdef _WIN32
+    if (ascii) return fopen(path, mode);
+    wchar_t wmode[8] = {0};
+    for (int i = 0; i < 7; i++) {
+        wmode[i] = (wchar_t)(unsigned char)mode[i];
+        if (!mode[i]) break;
+    }
+    int len = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
+    if (len <= 0) return nullptr;
+    wchar_t stack_path[1024];
+    wchar_t *wpath = (len <= 1024) ? stack_path : (wchar_t *)malloc((size_t)len * sizeof(wchar_t));
+    if (!wpath) return nullptr;
+    MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, len);
+    FILE *f = _wfopen(wpath, wmode);
+    if (wpath != stack_path) free(wpath);
+    return f;
+#else
+    (void)ascii;
+    return fopen(path, mode);
+#endif
+}
+
+static void remove_file_utf8(const char *path) {
+    if (!path || !*path) return;
+#ifdef _WIN32
+    int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
+    if (n <= 0) return;
+    std::wstring w((size_t)n - 1, L'\0');
+    if (!w.empty()) MultiByteToWideChar(CP_UTF8, 0, path, -1, &w[0], n);
+    DeleteFileW(w.c_str());
+#else
+    unlink(path);
+#endif
+}
+
+// Remove "<path>.chunk.<n>" for n in [0, MAX_CHUNKS) and "<path>.downloading".
+// Enumerating the matching chunk pattern on Windows replaces up to 64 failed
+// DeleteFile calls per whole-file download with a single directory lookup.
+static void clean_temp(const char *path) {
+#ifdef _WIN32
+    int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
+    if (n <= 0) return;
+    std::wstring w((size_t)n - 1, L'\0');
+    if (!w.empty()) MultiByteToWideChar(CP_UTF8, 0, path, -1, &w[0], n);
+    size_t slash = w.find_last_of(L"\\/");
+    std::wstring dir = (slash == std::wstring::npos) ? std::wstring() : w.substr(0, slash + 1);
+    std::wstring base = (slash == std::wstring::npos) ? w : w.substr(slash + 1);
+    std::wstring suffix = base + L".chunk.";
+    std::wstring pat = w + L".chunk.*";
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pat.c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            const wchar_t *nm = fd.cFileName;
+            if (wcsncmp(nm, suffix.c_str(), suffix.size()) != 0) continue;
+            const wchar_t *num = nm + suffix.size();
+            if (!*num) continue;
+            wchar_t *endp = nullptr;
+            unsigned long idx = wcstoul(num, &endp, 10);
+            if (!endp || *endp != L'\0' || idx >= MAX_CHUNKS) continue;
+            std::wstring full = dir + nm;
+            DeleteFileW(full.c_str());
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    std::wstring dl = w + L".downloading";
+    DeleteFileW(dl.c_str());
+#else
+    char p[2048];
+    for (int i = 0; i < MAX_CHUNKS; i++) {
+        snprintf(p, sizeof(p), "%s.chunk.%d", path, i);
+        remove_file_utf8(p);
+    }
+    snprintf(p, sizeof(p), "%s.downloading", path);
+    remove_file_utf8(p);
+#endif
 }
 
 static int merge_file(const char *out, long long expect_size, const char *expect_sha1) {
@@ -344,12 +426,12 @@ static int merge_file(const char *out, long long expect_size, const char *expect
     if (n == 0) return 0;
 
     char tmp[2048]; snprintf(tmp,sizeof(tmp),"%s%s",out,".downloading");
-    FILE *fo = fopen(tmp,"wb");
+    FILE *fo = open_utf8(tmp,"wb");
     if (!fo) { clean_temp(out); return 0; }
     long long written = 0;
     for (int i = 0; i < n; i++) {
         char cp[2048]; snprintf(cp,sizeof(cp),"%s.chunk.%d",out,i);
-        FILE *fi = fopen(cp,"rb");
+        FILE *fi = open_utf8(cp,"rb");
         if (!fi) { fclose(fo); clean_temp(out); return 0; }
         fseek(fi,0,SEEK_END); long long sz = ftell(fi); fseek(fi,0,SEEK_SET);
         char buf[65536];
@@ -359,27 +441,27 @@ static int merge_file(const char *out, long long expect_size, const char *expect
             if (nr == 0) break;
             fwrite(buf,1,nr,fo); written += (long long)nr; sz -= (long long)nr;
         }
-        fclose(fi); QFile::remove(QString::fromUtf8(cp));
+        fclose(fi); remove_file_utf8(cp);
     }
     fclose(fo);
 
     if (expect_size > 0 && written != expect_size) {
         mc_info("[DL-M] merge SIZE MISMATCH %s: written=%lld expect=%lld", out, written, expect_size);
-        QFile::remove(QString::fromUtf8(tmp)); clean_temp(out); return 0;
+        remove_file_utf8(tmp); clean_temp(out); return 0;
     }
     if (expect_sha1 && *expect_sha1) {
         char sha[64];
         if (mc_hash_file_sha1(tmp,sha,sizeof(sha)) && mc_stricmp(sha,expect_sha1) != 0) {
             mc_info("[DL-M] merge SHA1 MISMATCH %s", out);
-            QFile::remove(QString::fromUtf8(tmp)); clean_temp(out); return 0;
+            remove_file_utf8(tmp); clean_temp(out); return 0;
         }
     }
     if (QFile::rename(QString::fromUtf8(tmp),QString::fromUtf8(out))) return 1;
-    FILE *sf = fopen(tmp,"rb"), *df = fopen(out,"wb");
+    FILE *sf = open_utf8(tmp,"rb"), *df = open_utf8(out,"wb");
     if (sf && df) {
         char buf[65536]; size_t nr;
         while ((nr = fread(buf,1,sizeof(buf),sf)) > 0) fwrite(buf,1,nr,df);
-        fclose(sf); fclose(df); QFile::remove(QString::fromUtf8(tmp)); return 1;
+        fclose(sf); fclose(df); remove_file_utf8(tmp); return 1;
     }
     mc_info("[DL-M] merge rename FAILED %s", out);
     clean_temp(out); return 0;
@@ -390,6 +472,9 @@ static void setup_req(QNetworkRequest &req, long timeout_ms) {
     req.setRawHeader("User-Agent", QByteArray(mc_http_default_user_agent()));
     req.setRawHeader("Accept", "*/*");
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    // Some CDNs reject or mishandle HTTP/2 streams from Qt; plain HTTP/1.1
+    // transfers are universally reliable and still multiplex via ranges.
+    req.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
     QHttp1Configuration h1;
     h1.setNumberOfConnectionsPerHost(64);
     req.setHttp1Configuration(h1);
@@ -435,6 +520,16 @@ struct DlStream {
     long long written{0};
 };
 
+// Read buffered bytes only from a live, error-free reply. Aborted or closed
+// replies (and their detached sockets) must never be read again.
+static QByteArray read_reply_bytes(QNetworkReply *reply) {
+    if (!reply) return QByteArray();
+    if (!reply->isOpen()) return QByteArray();
+    if (reply->error() != QNetworkReply::NoError) return QByteArray();
+    if (reply->bytesAvailable() <= 0) return QByteArray();
+    return reply->readAll();
+}
+
 // Minimum interval between progress samples pushed into the ProgressRelay.
 // readyRead fires once per network chunk (~4-64KB); sampling every chunk made
 // the relay lock+notify thousands of times a second during fast transfers for
@@ -450,19 +545,18 @@ struct DlStream {
 static int download_piece(const char *url, const char *sink_path,
                           long off, long len, long timeout_ms,
                           bool allow_slow_abort, ProgressRelay *pr) {
-    const long long SLOW_GRACE_MS = 8000;
-    const long long STALL_ABORT_MS = 30000;
-    char dir[1024];
-    mc_path_dirname(sink_path, dir, sizeof(dir));
-    mc_path_mkdir_p(dir);
+    const long long SLOW_GRACE_MS = 6000;
+    const long long STALL_ABORT_MS = 15000;
 
-    FILE *fp = fopen(sink_path, "wb");
+    FILE *fp = open_utf8(sink_path, "wb");
     if (!fp) return 1;
 
     auto stream = std::make_shared<DlStream>();
     stream->fp = fp;
     auto ok_flag = std::make_shared<bool>(false);
     auto timed_out = std::make_shared<bool>(false);
+    auto slow_abort = std::make_shared<bool>(false);
+    auto reply_finished = std::make_shared<bool>(false);
 
     bmclapi_throttle(url);
 
@@ -487,12 +581,14 @@ static int download_piece(const char *url, const char *sink_path,
     }
 
     auto t_start = std::chrono::steady_clock::now();
-    auto slow_abort = std::make_shared<bool>(false);
     auto last_activity = std::make_shared<std::chrono::steady_clock::time_point>(t_start);
     auto last_rep = std::make_shared<std::chrono::steady_clock::time_point>(t_start);
 
-    QMetaObject::Connection rc = QObject::connect(reply, &QNetworkReply::readyRead, [reply, stream, len, &timer, timeout_ms, last_activity, last_rep, pr]() {
-        QByteArray data = reply->readAll();
+    QMetaObject::Connection rc = QObject::connect(reply, &QNetworkReply::readyRead, [reply, stream, len, &timer, timeout_ms, last_activity, last_rep, pr, timed_out, slow_abort]() {
+        if (*timed_out || *slow_abort) return;
+        if (!reply || !reply->isOpen()) return;
+        QByteArray data = read_reply_bytes(reply);
+        if (data.isEmpty()) return;
         if (stream->fp) {
             stream->written += (long long)fwrite(data.constData(), 1, (size_t)data.size(), stream->fp);
         }
@@ -508,9 +604,10 @@ static int download_piece(const char *url, const char *sink_path,
         *last_activity = std::chrono::steady_clock::now();
         if (timeout_ms > 0) timer.start((int)timeout_ms);
     });
-    QMetaObject::Connection fc = QObject::connect(reply, &QNetworkReply::finished, [reply, stream, &loop, ok_flag, timed_out, len]() {
-        if (!*timed_out && reply->error() == QNetworkReply::NoError) {
-            QByteArray data = reply->readAll();
+    QMetaObject::Connection fc = QObject::connect(reply, &QNetworkReply::finished, [reply, stream, &loop, ok_flag, timed_out, slow_abort, reply_finished, len]() {
+        *reply_finished = true;
+        if (!*timed_out && !*slow_abort && reply && reply->error() == QNetworkReply::NoError) {
+            QByteArray data = read_reply_bytes(reply);
             if (!data.isEmpty() && stream->fp) {
                 stream->written += (long long)fwrite(data.constData(), 1, (size_t)data.size(), stream->fp);
             }
@@ -526,10 +623,10 @@ static int download_piece(const char *url, const char *sink_path,
 
     QTimer slow_timer;
     QMetaObject::Connection swc;
-    {
+    if (allow_slow_abort) {
         slow_timer.setInterval(1000);
         swc = QObject::connect(&slow_timer, &QTimer::timeout,
-                               [&loop, reply, stream, timed_out, ok_flag, slow_abort,
+                               [&loop, stream, timed_out, ok_flag, slow_abort,
                                 last_activity, t_start, allow_slow_abort]() {
             if (*timed_out || *ok_flag || !allow_slow_abort) return;
             auto now = std::chrono::steady_clock::now();
@@ -562,8 +659,10 @@ static int download_piece(const char *url, const char *sink_path,
     loop.exec();
     timer.stop();
     {
-        slow_timer.stop();
-        QObject::disconnect(swc);
+        if (allow_slow_abort) {
+            slow_timer.stop();
+            QObject::disconnect(swc);
+        }
         cancel_timer.stop();
         QObject::disconnect(cc);
     }
@@ -582,10 +681,11 @@ static int download_piece(const char *url, const char *sink_path,
     if (*slow_abort)
         mc_info("[DL-Q] slow source aborted: %s", sink_path);
     if (!*ok_flag || *timed_out || *slow_abort) {
-        // The reply is still in flight when we bailed out via a timer; abort
-        // it here (outside the timer callback) and schedule cleanup.
-        if (*timed_out || *slow_abort) {
-            reply->abort();
+        // The reply is still in flight when we bailed out via a timer; all our
+        // signal connections are already severed, so abort it safely here and
+        // schedule cleanup without touching its closed socket again.
+        if ((*timed_out || *slow_abort) && !*reply_finished) {
+            if (reply->isOpen()) reply->abort();
             reply->deleteLater();
         }
         QFile::remove(QString::fromUtf8(sink_path));
@@ -604,8 +704,8 @@ static int download_ranges(const char *url, const char *path, long size,
                            int npieces, long piece_len, long timeout_ms,
                            bool allow_slow_abort, ProgressRelay *pr,
                            bool *range_hostile) {
-    const long long SLOW_GRACE_MS = 8000;
-    const long long STALL_ABORT_MS = 30000;
+    const long long SLOW_GRACE_MS = 6000;
+    const long long STALL_ABORT_MS = 20000;
     struct Piece {
         FILE *fp = nullptr;
         QNetworkReply *reply = nullptr;
@@ -632,7 +732,7 @@ static int download_ranges(const char *url, const char *path, long size,
         // a stalling/failing source never forces us to re-download progress.
         long long existing = 0;
         if (mc_path_exists(sp)) {
-            FILE *ef = fopen(sp, "rb");
+            FILE *ef = open_utf8(sp, "rb");
             if (ef) {
                 fseek(ef, 0, SEEK_END);
                 existing = ftell(ef);
@@ -644,7 +744,7 @@ static int download_ranges(const char *url, const char *path, long size,
                 continue;
             }
         }
-        piece->fp = fopen(sp, "wb");
+        piece->fp = open_utf8(sp, "wb");
         pieces.push_back(piece);
         if (piece->fp) active++;
     }
@@ -657,6 +757,7 @@ static int download_ranges(const char *url, const char *path, long size,
     QEventLoop loop;
     QTimer timer;
     auto timed_out = std::make_shared<bool>(false);
+    auto slow_abort = std::make_shared<bool>(false);
     auto done_count = std::make_shared<int>(0);
     auto progress_total = std::make_shared<long long>(0);
     auto t_start = std::chrono::steady_clock::now();
@@ -687,14 +788,21 @@ static int download_ranges(const char *url, const char *path, long size,
         QUrl qurl(QString::fromUtf8(url));
         QNetworkRequest req(qurl);
         setup_req(req, budget);
-        req.setRawHeader("Range", QString("bytes=%1-%2").arg(offs[p]).arg(offs[p] + lens[p] - 1).toUtf8());
+        // Resume from bytes already received if this is a reissue of a stalled
+        // piece; never re-fetch data that is already on disk.
+        long have = piece->written > 0 ? (long)piece->written : 0;
+        if (have > piece->len) have = piece->len;
+        req.setRawHeader("Range", QString("bytes=%1-%2").arg(offs[p] + have).arg(offs[p] + lens[p] - 1).toUtf8());
         QNetworkReply *reply = pick_nam()->get(req);
         piece->reply = reply;
         (*piece_last)[p] = std::chrono::steady_clock::now();
 
-        conns[p].push_back(QObject::connect(reply, &QNetworkReply::readyRead, [reply, p, piece, piece_last, progress_total, size, &timer, timeout_ms, last_activity, last_rep, pr]() {
+        conns[p].push_back(QObject::connect(reply, &QNetworkReply::readyRead, [reply, p, piece, piece_last, progress_total, size, &timer, timeout_ms, last_activity, last_rep, pr, timed_out, slow_abort]() {
             if (reply != piece->reply) return;   // superseded by a reissue
-            QByteArray data = piece->reply->readAll();
+            if (*timed_out || *slow_abort) return;
+            if (!reply || !reply->isOpen()) return;
+            QByteArray data = read_reply_bytes(reply);
+            if (data.isEmpty()) return;
             if (piece->fp) {
                 piece->written += (long long)fwrite(data.constData(), 1, (size_t)data.size(), piece->fp);
             }
@@ -712,16 +820,20 @@ static int download_ranges(const char *url, const char *path, long size,
             (*piece_last)[p] = std::chrono::steady_clock::now();
             if (timeout_ms > 0) timer.start((int)timeout_ms);
         }));
-        conns[p].push_back(QObject::connect(reply, &QNetworkReply::finished, [reply, piece, &loop, piece_last, done_count, active, timed_out, hostile]() {
+        conns[p].push_back(QObject::connect(reply, &QNetworkReply::finished, [reply, piece, &loop, piece_last, done_count, active, timed_out, slow_abort, hostile, progress_total]() {
             if (reply != piece->reply) return;   // superseded by a reissue
-            QByteArray data = piece->reply->readAll();
-            if (piece->fp) {
-                piece->written += (long long)fwrite(data.constData(), 1, (size_t)data.size(), piece->fp);
+            if (!*timed_out && !*slow_abort && reply && reply->error() == QNetworkReply::NoError) {
+                QByteArray data = read_reply_bytes(reply);
+                if (piece->fp) {
+                    piece->written += (long long)fwrite(data.constData(), 1, (size_t)data.size(), piece->fp);
+                }
+                *progress_total += (long long)data.size();
             }
-            int status = piece->reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            int status = reply ? reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() : 0;
             if (status == 200 && piece->len > 0)
                 *hostile = true;   // whole body in response to a range request
-            if (!*timed_out && piece->reply->error() == QNetworkReply::NoError &&
+            if (!*timed_out && !*slow_abort && reply &&
+                reply->error() == QNetworkReply::NoError &&
                 (status == 200 || status == 206) && piece->written == piece->len)
                 piece->ok = true;
             if (++(*done_count) == active || *hostile)
@@ -743,7 +855,6 @@ static int download_ranges(const char *url, const char *path, long size,
         timer.start((int)timeout_ms);
     }
 
-    auto slow_abort = std::make_shared<bool>(false);
     QTimer slow_timer;
     QMetaObject::Connection swc;
     {
@@ -770,7 +881,7 @@ static int download_ranges(const char *url, const char *path, long size,
     // STALL_PIECE_ABORT_MS gets its reply aborted and the range reissued via a
     // different QNAM; keep at it up to MAX_REISSUES before letting the global
     // slow-abort / transfer budget decide the source's fate.
-    const long long STALL_PIECE_ABORT_MS = 20000;
+    const long long STALL_PIECE_ABORT_MS = 10000;
     const int MAX_REISSUES = 12;
     QTimer reaper_timer;
     QMetaObject::Connection rp;
@@ -792,14 +903,28 @@ static int download_ranges(const char *url, const char *path, long size,
                     if (idle_ms < STALL_PIECE_ABORT_MS) { (*reissue_pending)[p] = 0; continue; }
                     QNetworkReply *old = piece->reply;
                     piece->reply = nullptr;
-                    if (old) { old->abort(); old->deleteLater(); }
+                    // Sever our handlers before aborting: aborting can emit
+                    // queued signals while the connection is already closing.
+                    for (auto &c : conns[p]) QObject::disconnect(c);
+                    conns[p].clear();
+                    if (old) {
+                        if (old->isOpen()) old->abort();
+                        old->deleteLater();
+                    }
                     fclose(piece->fp); piece->fp = nullptr;
                     char sp[2048];
                     snprintf(sp, sizeof(sp), "%s.chunk.%d", path, p);
-                    piece->fp = fopen(sp, "wb");
-                    piece->written = 0;
+                    // Keep bytes already on disk and append the rest instead
+                    // of discarding the entire piece and starting over.
+                    piece->fp = open_utf8(sp, "ab");
+                    if (!piece->fp || piece->written >= piece->len) {
+                        piece->written = 0;
+                        if (piece->fp) { fclose(piece->fp); piece->fp = nullptr; }
+                        piece->fp = open_utf8(sp, "wb");
+                    }
                     (*reissue_pending)[p] = 0;
-                    mc_info("[DL-Q]   piece %d stalled, reissuing (attempt %d)", p, (*reissue_count)[p]);
+                    mc_info("[DL-Q]   piece %d stalled, reissuing (attempt %d, have %lld/%ld)",
+                            p, (*reissue_count)[p], piece->written, piece->len);
                     start_piece(p);
                     continue;
                 }
@@ -849,16 +974,19 @@ static int download_ranges(const char *url, const char *path, long size,
     int ok_count = 0;
     for (int p = 0; p < npieces; p++) {
         auto &piece = pieces[p];
+        QNetworkReply *reply = piece->reply;
+        piece->reply = nullptr;
         for (auto &c : conns[p]) QObject::disconnect(c);
+        conns[p].clear();
         if (piece->fp) { fclose(piece->fp); piece->fp = nullptr; }
         if (piece->ok) ok_count++;
         else {
-            if (piece->reply) piece->reply->abort();
+            if (reply && reply->isOpen()) reply->abort();
             char sp[2048];
             snprintf(sp, sizeof(sp), "%s.chunk.%d", path, p);
             QFile::remove(QString::fromUtf8(sp));
         }
-        if (piece->reply) piece->reply->deleteLater();
+        if (reply) reply->deleteLater();
     }
     // Guaranteed final sample so the caller's progress ends at 100% even when
     // the transfer finished inside one throttled window.
@@ -875,12 +1003,16 @@ static int download_one_file(const McQtBatchItem *it, long timeout_ms, ProgressR
     auto t0 = std::chrono::steady_clock::now();
     char dir[1024];
     mc_path_dirname(it->path, dir, sizeof(dir));
-    mc_path_mkdir_p(dir);
+    static thread_local char t_last_dir[1024] = "";
+    if (strcmp(t_last_dir, dir) != 0) {
+        mc_path_mkdir_p(dir);
+        snprintf(t_last_dir, sizeof(t_last_dir), "%s", dir);
+    }
 
     // Skip files that are already present and valid (re-install / resume):
     // existing file with size > 0 and matching SHA-1 needs no re-download.
     if (mc_path_exists(it->path)) {
-        FILE *ef = fopen(it->path, "rb");
+        FILE *ef = open_utf8(it->path, "rb");
         if (ef) {
             fseek(ef, 0, SEEK_END);
             long long existing = ftell(ef);
@@ -1079,7 +1211,9 @@ int mc_qt_download_batch(const char **urls, const char **paths,
     std::atomic<int> files_done{0};
 
     std::vector<std::future<int>> futs;
+    std::vector<int> futs_idx;
     futs.reserve((size_t)count);
+    futs_idx.reserve((size_t)count);
     for (int i = 0; i < count; i++) {
         const char *u = urls ? urls[i] : nullptr;
         const char *p = paths ? paths[i] : nullptr;
@@ -1091,6 +1225,7 @@ int mc_qt_download_batch(const char **urls, const char **paths,
         long sz = sizes ? sizes[i] : 0L;
         auto bd = &bytes_done;
         auto fd = &files_done;
+        futs_idx.push_back(i);
         futs.push_back(pool_submit([=]() {
             const char *uu[1] = { u };
             McQtBatchItem it{ uu, 1, p, sha1, sz };
@@ -1111,7 +1246,7 @@ int mc_qt_download_batch(const char **urls, const char **paths,
         pool_wait(futs[k]);
         int r = futs[k].get();
         if (r) ok++;
-        if (results) results[k] = r;
+        if (results) results[futs_idx[k]] = r;
     }
     return ok;
 }

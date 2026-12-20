@@ -72,6 +72,12 @@ static bool fetch_disco_id(const char *id,
 
 // ---- source: Mojang / BMCLAPI manifest ----
 // Covers Windows only; falls through to disco when no entry for this platform.
+static int g_last_manifest_used_mirror = 0;
+
+int mc_java_last_manifest_used_mirror(void) {
+    return g_last_manifest_used_mirror;
+}
+
 static const char *mojang_java_manifest_url(const char *mirror) {
     if (mirror && strcmp(mirror, "bmclapi") == 0)
         return "https://bmclapi2.bangbang93.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
@@ -122,18 +128,20 @@ static int parse_mojang_manifest(int major_version,
     if (platVal.isUndefined()) return 0;
 
     QJsonValue rtVal = platVal.toObject().value(version_key);
+    QString active_version_key = QString::fromLatin1(version_key);
     if (rtVal.isUndefined() || !rtVal.isArray()) {
         if (platVal.isObject()) {
             QJsonObject platObj = platVal.toObject();
             for (auto it = platObj.begin(); it != platObj.end(); ++it) {
                 rtVal = it.value();
-                version_key = it.key().toUtf8().constData();
+                active_version_key = it.key();
                 break;
             }
         }
     }
     if (rtVal.isUndefined() || !rtVal.isArray()) {
-        mc_error("No Java runtime '%s' found in manifest for %s-%s", version_key, plat, arch);
+        mc_error("No Java runtime '%s' found in manifest for %s-%s",
+                 qPrintable(active_version_key), plat, arch);
         return 0;
     }
     QJsonArray rtArr = rtVal.toArray();
@@ -148,27 +156,51 @@ static int parse_mojang_manifest(int major_version,
     char manifest_url[2048];
     strncpy(manifest_url, manifestUrl.toUtf8().constData(), sizeof(manifest_url) - 1);
     manifest_url[sizeof(manifest_url) - 1] = '\0';
-    if (mirror && strcmp(mirror, "mojang") != 0) {
-        char translated[2048];
-        if (mc_download_translate_mojang_url(manifest_url, translated, sizeof(translated), mirror))
-            strncpy(manifest_url, translated, sizeof(manifest_url) - 1);
+    const char *candidates[2];
+    int candidate_count = 0;
+    char translated[2048];
+    if (mirror && strcmp(mirror, "mojang") != 0 &&
+        mc_download_translate_mojang_url(manifest_url, translated, sizeof(translated), mirror)) {
+        translated[sizeof(translated) - 1] = '\0';
+        if (strcmp(translated, manifest_url) != 0)
+            candidates[candidate_count++] = translated;
     }
+    candidates[candidate_count++] = manifest_url;
 
-    HttpClient client;
-    mc_http_init(&client);
-    mc_http_set_timeout(&client, 30000);
-    McHttpResponse *resp = mc_http_get(&client, manifest_url);
-    if (!resp || !resp->success || !resp->data) {
-        mc_error("Failed to fetch Java runtime file manifest");
-        if (resp) mc_http_response_free(resp);
-        return 0;
-    }
-
+    bool fetched = false;
+    bool bad_json = false;
+    g_last_manifest_used_mirror = 0;
     QJsonParseError fileParseErr;
-    QJsonDocument fileDoc = QJsonDocument::fromJson(QByteArray(resp->data), &fileParseErr);
-    mc_http_response_free(resp);
-    if (fileParseErr.error != QJsonParseError::NoError || !fileDoc.isObject()) {
-        mc_error("Failed to parse file manifest JSON");
+    QJsonDocument fileDoc;
+    for (int ci = 0; ci < candidate_count && !fetched; ci++) {
+        HttpClient client;
+        mc_http_init(&client);
+        mc_http_set_timeout(&client, 30000);
+        McHttpResponse *resp = mc_http_get(&client, candidates[ci]);
+        if (resp && resp->success && resp->status_code == 200 &&
+            resp->data && resp->data_len > 0) {
+            fileParseErr = QJsonParseError();
+            QByteArray body(resp->data, (int)resp->data_len);
+            fileDoc = QJsonDocument::fromJson(body, &fileParseErr);
+            if (fileParseErr.error == QJsonParseError::NoError && fileDoc.isObject()) {
+                fetched = true;
+                g_last_manifest_used_mirror = (candidate_count > 1 && ci == 0) ? 1 : 0;
+                if (ci > 0)
+                    mc_info("Java manifest: package manifest loaded from %s", candidates[ci]);
+            } else {
+                bad_json = true;
+                if (ci + 1 < candidate_count)
+                    mc_warn("Java manifest: invalid JSON from %s", candidates[ci]);
+            }
+        } else if (ci + 1 < candidate_count) {
+            mc_warn("Java manifest: package manifest unavailable from %s (code=%ld)",
+                    candidates[ci], resp ? resp->status_code : -1L);
+        }
+        if (resp) mc_http_response_free(resp);
+    }
+    if (!fetched) {
+        if (bad_json) mc_error("Failed to parse file manifest JSON");
+        else mc_error("Failed to fetch Java runtime file manifest");
         return 0;
     }
     QJsonObject fileRoot = fileDoc.object();
@@ -181,7 +213,8 @@ static int parse_mojang_manifest(int major_version,
     std::vector<McJavaFile> file_list;
     QJsonObject filesObj = filesVal.toObject();
     for (auto it = filesObj.begin(); it != filesObj.end(); ++it) {
-        const char *rel_path = it.key().toUtf8().constData();
+        QByteArray rel_path_bytes = it.key().toUtf8();
+        const char *rel_path = rel_path_bytes.constData();
         QJsonObject rawObj = it.value().toObject().value("downloads").toObject().value("raw").toObject();
         if (rawObj.isEmpty()) continue;
         QString dlUrl  = safe_string(rawObj, "url");
@@ -190,9 +223,14 @@ static int parse_mojang_manifest(int major_version,
         if (dlUrl.isNull() || dlSha1.isNull()) continue;
 
         McJavaFile f{};
-        strncpy(f.url,   dlUrl.toUtf8().constData(),   sizeof(f.url)   - 1);
-        strncpy(f.path,  rel_path,                     sizeof(f.path)  - 1);
-        strncpy(f.sha1,  dlSha1.toUtf8().constData(),  sizeof(f.sha1)  - 1);
+        QByteArray url_bytes = dlUrl.toUtf8();
+        QByteArray sha1_bytes = dlSha1.toUtf8();
+        strncpy(f.url,   url_bytes.constData(),   sizeof(f.url)   - 1);
+        strncpy(f.path,  rel_path,                sizeof(f.path)  - 1);
+        strncpy(f.sha1,  sha1_bytes.constData(),  sizeof(f.sha1)  - 1);
+        f.url[sizeof(f.url) - 1] = '\0';
+        f.path[sizeof(f.path) - 1] = '\0';
+        f.sha1[sizeof(f.sha1) - 1] = '\0';
         f.size = dlSize;
         file_list.push_back(f);
     }

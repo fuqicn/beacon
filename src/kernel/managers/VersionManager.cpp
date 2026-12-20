@@ -130,6 +130,34 @@ void VersionManager::doFetchManifest(const QString &mirror)
     thread->start();
 }
 
+QString VersionManager::latestSnapshot() const
+{
+    // The mirror's "latest.snapshot" field is not reliable: bmclapi2 (and
+    // occasionally Mojang itself) points it at a release ID that is not in the
+    // snapshot list. Showing that raw value made the home page display the
+    // same version for both "latest release" and "latest snapshot".
+    const QString raw = QString::fromUtf8(m_manifest.latest_snapshot);
+
+    // Trust the mirror value only when it really names a snapshot entry.
+    for (int i = 0; i < m_manifest.count; ++i) {
+        const auto &e = m_manifest.entries[i];
+        if (qstrcmp(e.type, "snapshot") != 0)
+            continue;
+        if (raw == QString::fromUtf8(e.id))
+            return raw;
+    }
+
+    // Otherwise fall back to the newest entry that is actually a snapshot
+    // (skipping April Fools, which the UI puts in their own category).
+    for (int i = 0; i < m_manifest.count; ++i) {
+        const auto &e = m_manifest.entries[i];
+        if (qstrcmp(e.type, "snapshot") == 0 && !isAprilFools(e.id, e.release_time))
+            return QString::fromUtf8(e.id);
+    }
+
+    return raw;
+}
+
 QVariantList VersionManager::listVersions(const QString &type) const
 {
     QVariantList result;
@@ -182,7 +210,11 @@ QVariantList VersionManager::buildCategories()
         }
     }
 
-    // Extract latest release/snapshot
+    // Extract latest release/snapshot.
+    // The mirror's "latest.snapshot" field can point to a release ID (e.g.
+    // bmclapi2 sometimes reports latest.snapshot = "26.4.1" which is actually
+    // a release entry), so the ID won't be found in the snapshot list.
+    // Fallback: use the newest snapshot entry (index 0) when not found.
     QString latestRel = latestRelease();
     QString latestSnap = latestSnapshot();
     for (int i = 0; i < releases.size(); ++i) {
@@ -191,11 +223,17 @@ QVariantList VersionManager::buildCategories()
             break;
         }
     }
+    bool snapFound = false;
     for (int i = 0; i < snapshots.size(); ++i) {
         if (snapshots[i].toMap()["id"].toString() == latestSnap) {
             latest.append(snapshots[i]);
+            snapFound = true;
             break;
         }
+    }
+    if (!snapFound && !snapshots.isEmpty()) {
+        // latestSnap was not in the snapshot list — use the newest one instead
+        latest.append(snapshots.first());
     }
 
     categories.append(QVariantMap{{"label", "最新版"}, {"versions", latest}});

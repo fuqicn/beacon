@@ -237,6 +237,26 @@ target_compile_definitions(Beacon PRIVATE
     QT6_QML_INSTALL_DIR="${QT6_QML_INSTALL_DIR}"
 )
 
+# Baked-in kernel version: the full git commit hash of the bundled kernel,
+# written to kernel_version.txt inside the kernel directory at clone time.
+# Shown in Settings → About.  Falls back to "unknown" when the file is absent
+# (e.g. an old checkout that predates this mechanism).
+set(_KERNEL_VER_FILE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/minecraft-launcher-kernel/kernel_version.txt")
+if(EXISTS "${_KERNEL_VER_FILE}")
+    file(READ "${_KERNEL_VER_FILE}" _KERNEL_GIT_HASH)
+    string(STRIP "${_KERNEL_GIT_HASH}" _KERNEL_GIT_HASH)
+    # Show the short (first 8 chars) form in the UI; keep the full hash in the
+    # compile definition so it's also available to diagnostics if needed.
+    string(SUBSTRING "${_KERNEL_GIT_HASH}" 0 8 _KERNEL_GIT_HASH_SHORT)
+    target_compile_definitions(Beacon PRIVATE
+        KERNEL_GIT_HASH="${_KERNEL_GIT_HASH}"
+        KERNEL_GIT_HASH_SHORT="${_KERNEL_GIT_HASH_SHORT}"
+    )
+    message(STATUS "Beacon: kernel version = ${_KERNEL_GIT_HASH_SHORT}")
+else()
+    message(WARNING "Beacon: kernel_version.txt not found; kernel version will show as 'unknown'")
+endif()
+
 # Copy mirrors.json to build directory (only when present; CI runners may not have it)
 set(_MIRRORS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/minecraft-launcher-kernel/mirrors.json")
 if(EXISTS "${_MIRRORS}")

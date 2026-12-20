@@ -22,6 +22,7 @@ typedef struct {
 } McJavaFileList;
 
 int mc_java_download_manifest(int major_version, const char *mirror, McJavaFileList *list);
+int mc_java_last_manifest_used_mirror(void);
 void mc_java_file_list_free(McJavaFileList *list);
 
 #endif

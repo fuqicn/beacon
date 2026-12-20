@@ -17,6 +17,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QByteArray>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -30,32 +31,72 @@ void mc_version_init(McVersion *v) {
     new (&v->raw_json) QJsonObject();
 }
 
+// Copy a QString into a fixed UTF-8 buffer without allocating a temporary
+// QByteArray for the overwhelmingly common ASCII case.
+static void copy_qstring_utf8(const QString &s, char *dst, size_t dst_size) {
+    if (!dst || dst_size == 0) return;
+    const int len = s.size();
+    if (len <= 0) {
+        dst[0] = '\0';
+        return;
+    }
+    const char *src = nullptr;
+    QByteArray utf8;
+    const size_t maxc = dst_size - 1;
+    const ushort *u = s.utf16();
+    bool ascii = true;
+    for (int i = 0; i < len; i++) {
+        if (u[i] >= 0x80) { ascii = false; break; }
+    }
+    if (ascii) {
+        size_t n = (size_t)len < maxc ? (size_t)len : maxc;
+        for (size_t i = 0; i < n; i++)
+            dst[i] = (char)u[i];
+        dst[n] = '\0';
+        return;
+    }
+    utf8 = s.toUtf8();
+    src = utf8.constData();
+    size_t n = (size_t)utf8.size() < maxc ? (size_t)utf8.size() : maxc;
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+static void copy_json_string(const QJsonValue &val, char *dst, size_t dst_size) {
+    if (!dst || dst_size == 0) return;
+    if (!val.isString()) {
+        dst[0] = '\0';
+        return;
+    }
+    copy_qstring_utf8(val.toString(), dst, dst_size);
+}
+
 static void parse_library(McVersion *v, const QJsonObject &lib_json) {
     if (v->library_count >= MC_MAX_LIBRARIES) return;
     McLibrary *lib = &v->libraries[v->library_count];
     memset(lib, 0, sizeof(McLibrary));
 
-    QString name = lib_json.value("name").toString();
-    strncpy(lib->name, name.toUtf8().constData(), sizeof(lib->name) - 1);
+    QJsonValue name_val = lib_json.value(QLatin1String("name"));
+    copy_json_string(name_val, lib->name, sizeof(lib->name));
     lib->is_required = 1;
 
-    QJsonValue rules = lib_json.value("rules");
+    QJsonValue rules = lib_json.value(QLatin1String("rules"));
     if (!rules.isUndefined()) {
         lib->is_required = mc_version_evaluate_rules(rules);
         mc_debug("  parse_library '%s': rules -> is_required=%d", lib->name, lib->is_required);
     }
 
-    QJsonObject downloads = lib_json.value("downloads").toObject();
+    QJsonObject downloads = lib_json.value(QLatin1String("downloads")).toObject();
     if (!downloads.isEmpty()) {
-        QJsonObject artifact = downloads.value("artifact").toObject();
+        QJsonObject artifact = downloads.value(QLatin1String("artifact")).toObject();
         if (!artifact.isEmpty()) {
-            strncpy(lib->url, artifact.value("url").toString().toUtf8().constData(), sizeof(lib->url) - 1);
-            strncpy(lib->path, artifact.value("path").toString().toUtf8().constData(), sizeof(lib->path) - 1);
-            strncpy(lib->sha1, artifact.value("sha1").toString().toUtf8().constData(), sizeof(lib->sha1) - 1);
-            lib->size = (long)artifact.value("size").toDouble(0);
+            copy_json_string(artifact.value(QLatin1String("url")), lib->url, sizeof(lib->url));
+            copy_json_string(artifact.value(QLatin1String("path")), lib->path, sizeof(lib->path));
+            copy_json_string(artifact.value(QLatin1String("sha1")), lib->sha1, sizeof(lib->sha1));
+            lib->size = (long)artifact.value(QLatin1String("size")).toDouble(0);
         }
 
-        QJsonObject classifiers = downloads.value("classifiers").toObject();
+        QJsonObject classifiers = downloads.value(QLatin1String("classifiers")).toObject();
         if (!classifiers.isEmpty()) {
             // Pick the native-classifier for THIS platform (natives-windows /
             // natives-linux / natives-osx), preferring the arch-suffixed key.
@@ -66,28 +107,33 @@ static void parse_library(McVersion *v, const QJsonObject &lib_json) {
             char keyExplicit[64];
             snprintf(keyExplicit, sizeof(keyExplicit), "%s%s", prefix, suffix);
 
-            auto tryClass = [lib, &classifiers](const QString &key) -> bool {
-                QJsonObject o = classifiers.value(key).toObject();
+            auto tryClass = [lib, &classifiers](const char *key) -> bool {
+                QJsonObject o = classifiers.value(QLatin1String(key)).toObject();
                 if (o.isEmpty()) return false;
                 lib->is_natives = 1;
-                strncpy(lib->natives_key, key.toUtf8().constData(), sizeof(lib->natives_key) - 1);
-                strncpy(lib->classifier_url, o.value("url").toString().toUtf8().constData(), sizeof(lib->classifier_url) - 1);
-                strncpy(lib->classifier_sha1, o.value("sha1").toString().toUtf8().constData(), sizeof(lib->classifier_sha1) - 1);
-                lib->classifier_size = (long)o.value("size").toDouble(0);
+                copy_qstring_utf8(QString::fromLatin1(key), lib->natives_key, sizeof(lib->natives_key));
+                copy_json_string(o.value(QLatin1String("url")), lib->classifier_url, sizeof(lib->classifier_url));
+                copy_json_string(o.value(QLatin1String("sha1")), lib->classifier_sha1, sizeof(lib->classifier_sha1));
+                lib->classifier_size = (long)o.value(QLatin1String("size")).toDouble(0);
                 return true;
             };
 
-            if (!tryClass(QString::fromUtf8(keyExplicit)))
-                tryClass(QString::fromUtf8(prefix));
+            if (!tryClass(keyExplicit))
+                tryClass(prefix);
         }
     } else {
         lib->is_required = 1;
-        QString url = lib_json.value("url").toString();
+        QJsonValue url_val = lib_json.value(QLatin1String("url"));
         // Construct full URL: base URL + library path (e.g., maven.fabricmc.net/net/.../fabric-loader-0.19.3.jar)
         char libPath[512];
-        mc_library_resolve_path(name.toUtf8().constData(), libPath, sizeof(libPath));
-        QByteArray urlBytes = url.toUtf8();
-        const char *urlStr = urlBytes.constData();
+        mc_library_resolve_path(lib->name, libPath, sizeof(libPath));
+        QString url = url_val.toString();
+        const char *urlStr = nullptr;
+        QByteArray urlBytes;
+        if (url_val.isString()) {
+            urlBytes = url.toUtf8();
+            urlStr = urlBytes.constData();
+        }
         if (urlStr && *urlStr && libPath[0]) {
             size_t len = strlen(urlStr);
             while (len > 0 && urlStr[len - 1] == '/') len--;
@@ -101,13 +147,15 @@ static void parse_library(McVersion *v, const QJsonObject &lib_json) {
         }
     }
 
-    QJsonObject natives = lib_json.value("natives").toObject();
+    QJsonObject natives = lib_json.value(QLatin1String("natives")).toObject();
     if (!natives.isEmpty() && !lib->is_natives) {
-        QString platform = QString::fromUtf8(mc_platform_get());
-        QString nw = natives.value(platform).toString();
-        if (!nw.isEmpty()) {
-            lib->is_natives = 1;
-            strncpy(lib->natives_key, nw.toUtf8().constData(), sizeof(lib->natives_key) - 1);
+        QJsonValue nw_val = natives.value(QLatin1String(mc_platform_get()));
+        if (nw_val.isString()) {
+            QString nw = nw_val.toString();
+            if (!nw.isEmpty()) {
+                lib->is_natives = 1;
+                copy_qstring_utf8(nw, lib->natives_key, sizeof(lib->natives_key));
+            }
         }
     }
 
@@ -115,18 +163,18 @@ static void parse_library(McVersion *v, const QJsonObject &lib_json) {
         const char *last = strrchr(lib->name, ':');
         if (last && strncmp(last + 1, "natives-", 8) == 0) {
             lib->is_natives = 1;
-            strncpy(lib->natives_key, last + 1, sizeof(lib->natives_key) - 1);
+            copy_qstring_utf8(QString::fromLatin1(last + 1), lib->natives_key, sizeof(lib->natives_key));
         }
     }
 
-    QJsonObject extract = lib_json.value("extract").toObject();
+    QJsonObject extract = lib_json.value(QLatin1String("extract")).toObject();
     if (!extract.isEmpty()) {
-        QJsonArray exclude = extract.value("exclude").toArray();
+        QJsonArray exclude = extract.value(QLatin1String("exclude")).toArray();
         if (!exclude.isEmpty()) {
             for (int i = 0; i < exclude.size() && lib->exclude_count < 8; i++) {
-                QString item = exclude[i].toString();
-                if (!item.isEmpty())
-                    strncpy(lib->extract_exclude[lib->exclude_count++], item.toUtf8().constData(), 63);
+                QJsonValue item = exclude.at(i);
+                if (item.isString() && item.toString().size() > 0)
+                    copy_json_string(item, lib->extract_exclude[lib->exclude_count++], 64);
             }
         }
     }
@@ -140,17 +188,15 @@ static int rule_matches_current_os(const QJsonValue &os) {
     const char *current_arch = mc_platform_arch_get();
 
     if (os.isString()) {
-        QString s = os.toString();
-        QByteArray sBytes = s.toUtf8();
-        const char *cstr = sBytes.constData();
+        char cstr[512];
+        copy_qstring_utf8(os.toString(), cstr, sizeof(cstr));
         if (cstr[0] == '@' && cstr[1] == '{') {
-            const char *content = cstr + 2;
-            const char *end = content + strlen(content) - 1;
-            if (*end == '}') {
+            size_t clen = strlen(cstr);
+            if (clen >= 3 && cstr[clen - 1] == '}') {
                 char cond[256];
-                size_t len = (size_t)(end - content);
+                size_t len = clen - 3;
                 if (len >= sizeof(cond)) len = sizeof(cond) - 1;
-                memcpy(cond, content, len);
+                memcpy(cond, cstr + 2, len);
                 cond[len] = '\0';
                 char *eq = strchr(cond, '=');
                 if (eq) {
@@ -171,14 +217,14 @@ static int rule_matches_current_os(const QJsonValue &os) {
 
     if (os.isObject()) {
         QJsonObject osObj = os.toObject();
-        QString name = osObj.value("name").toString();
+        QString name = osObj.value(QLatin1String("name")).toString();
         if (!name.isEmpty()) {
             if (name.compare(QLatin1String(current_os), Qt::CaseInsensitive) != 0) return 0;
         }
-        QString arch = osObj.value("arch").toString();
+        QString arch = osObj.value(QLatin1String("arch")).toString();
         if (!arch.isEmpty()) {
-            if (arch == "x86" && strcmp(current_arch, "x86") != 0) return 0;
-            if (arch == "x64" && strcmp(current_arch, "x64") != 0) return 0;
+            if (arch == QLatin1String("x86") && strcmp(current_arch, "x86") != 0) return 0;
+            if (arch == QLatin1String("x64") && strcmp(current_arch, "x64") != 0) return 0;
         }
         return 1;
     }
@@ -188,23 +234,16 @@ static int rule_matches_current_os(const QJsonValue &os) {
 
 static int feature_matches(const QJsonObject &features) {
     if (features.isEmpty()) return 1;
-    for (auto it = features.begin(); it != features.end(); ++it) {
-        if (it.key() == "is_demo_user") {
-            if (it.value().isBool() && it.value().toBool()) return 0;
-            if (it.value().isDouble() && it.value().toDouble() != 0) return 0;
-        }
-        if (it.key() == "has_custom_resolution") {
-            if (it.value().isBool() && it.value().toBool()) return 0;
-            if (it.value().isDouble() && it.value().toDouble() != 0) return 0;
-        }
-        if (it.key() == "has_quick_plays_support") {
-            if (it.value().isBool() && it.value().toBool()) return 0;
-            if (it.value().isDouble() && it.value().toDouble() != 0) return 0;
-        }
-        if (it.key().startsWith("is_quick_play")) {
-            if (it.value().isBool() && it.value().toBool()) return 0;
-            if (it.value().isDouble() && it.value().toDouble() != 0) return 0;
-        }
+    for (auto it = features.constBegin(); it != features.constEnd(); ++it) {
+        const QString key = it.key();
+        const QJsonValue val = it.value();
+        bool active = (val.isBool() && val.toBool()) || (val.isDouble() && val.toDouble() != 0);
+        if (!active) continue;
+        if (key == QLatin1String("is_demo_user") ||
+            key == QLatin1String("has_custom_resolution") ||
+            key == QLatin1String("has_quick_plays_support") ||
+            key.startsWith(QLatin1String("is_quick_play")))
+            return 0;
     }
     return 0;
 }
@@ -214,40 +253,41 @@ int mc_version_evaluate_rules(const QJsonValue &rules_node) {
 
     if (rules_node.isObject()) {
         QJsonObject rule = rules_node.toObject();
-        QString action = rule.value("action").toString();
-        QJsonValue os = rule.value("os");
-        QJsonValue features = rule.value("features");
+        bool allow = rule.value(QLatin1String("action")).toString() == QLatin1String("allow");
+        QJsonValue os = rule.value(QLatin1String("os"));
+        QJsonValue features = rule.value(QLatin1String("features"));
         if (!os.isUndefined()) {
             if (rule_matches_current_os(os))
-                return (action == "allow") ? 1 : 0;
+                return allow ? 1 : 0;
             return 0;
         }
         if (!features.isUndefined()) {
             if (feature_matches(features.toObject()))
-                return (action == "allow") ? 1 : 0;
+                return allow ? 1 : 0;
             return 0;
         }
-        return (action == "allow") ? 1 : 0;
+        return allow ? 1 : 0;
     }
 
     if (!rules_node.isArray()) return 0;
     QJsonArray arr = rules_node.toArray();
     int result = 0;
-    for (int i = 0; i < arr.size(); i++) {
-        QJsonValue rule_val = arr[i];
+    const int n = arr.size();
+    for (int i = 0; i < n; i++) {
+        QJsonValue rule_val = arr.at(i);
         if (!rule_val.isObject()) continue;
         QJsonObject rule = rule_val.toObject();
-        QString action = rule.value("action").toString();
-        QJsonValue os = rule.value("os");
-        QJsonValue features = rule.value("features");
+        bool allow = rule.value(QLatin1String("action")).toString() == QLatin1String("allow");
+        QJsonValue os = rule.value(QLatin1String("os"));
+        QJsonValue features = rule.value(QLatin1String("features"));
         if (!os.isUndefined()) {
             if (rule_matches_current_os(os))
-                result = (action == "allow") ? 1 : 0;
+                result = allow ? 1 : 0;
         } else if (!features.isUndefined()) {
             if (feature_matches(features.toObject()))
-                result = (action == "allow") ? 1 : 0;
+                result = allow ? 1 : 0;
         } else {
-            result = (action == "allow") ? 1 : 0;
+            result = allow ? 1 : 0;
         }
     }
     return result;
@@ -256,67 +296,69 @@ int mc_version_evaluate_rules(const QJsonValue &rules_node) {
 int mc_version_parse(McVersion *v, const char *json_data) {
     if (!v || !json_data) return 0;
     QJsonParseError err;
-    QJsonDocument doc = QJsonDocument::fromJson(QByteArray(json_data), &err);
+    QByteArray input(json_data);
+    QJsonDocument doc = QJsonDocument::fromJson(input, &err);
     if (err.error != QJsonParseError::NoError || !doc.isObject()) return 0;
     QJsonObject j = doc.object();
     v->raw_json = j;
 
-    QString s;
-    s = j.value("id").toString(); strncpy(v->id, s.toUtf8().constData(), sizeof(v->id) - 1);
-    s = j.value("type").toString(); strncpy(v->type, s.toUtf8().constData(), sizeof(v->type) - 1);
-    s = j.value("mainClass").toString(); strncpy(v->main_class, s.toUtf8().constData(), sizeof(v->main_class) - 1);
-    s = j.value("minecraftArguments").toString(); strncpy(v->minecraft_arguments, s.toUtf8().constData(), sizeof(v->minecraft_arguments) - 1);
-    s = j.value("inheritsFrom").toString(); strncpy(v->inherits_from, s.toUtf8().constData(), sizeof(v->inherits_from) - 1);
-    s = j.value("jar").toString(); strncpy(v->jar, s.toUtf8().constData(), sizeof(v->jar) - 1);
-    s = j.value("assets").toString(); strncpy(v->assets, s.toUtf8().constData(), sizeof(v->assets) - 1);
+    copy_json_string(j.value(QLatin1String("id")), v->id, sizeof(v->id));
+    copy_json_string(j.value(QLatin1String("type")), v->type, sizeof(v->type));
+    copy_json_string(j.value(QLatin1String("mainClass")), v->main_class, sizeof(v->main_class));
+    copy_json_string(j.value(QLatin1String("minecraftArguments")), v->minecraft_arguments, sizeof(v->minecraft_arguments));
+    copy_json_string(j.value(QLatin1String("inheritsFrom")), v->inherits_from, sizeof(v->inherits_from));
+    copy_json_string(j.value(QLatin1String("jar")), v->jar, sizeof(v->jar));
+    copy_json_string(j.value(QLatin1String("assets")), v->assets, sizeof(v->assets));
 
-    QJsonObject ai = j.value("assetIndex").toObject();
+    QJsonObject ai = j.value(QLatin1String("assetIndex")).toObject();
     if (!ai.isEmpty()) {
-        strncpy(v->asset_index.id, ai.value("id").toString().toUtf8().constData(), sizeof(v->asset_index.id) - 1);
-        strncpy(v->asset_index.url, ai.value("url").toString().toUtf8().constData(), sizeof(v->asset_index.url) - 1);
-        strncpy(v->asset_index.sha1, ai.value("sha1").toString().toUtf8().constData(), sizeof(v->asset_index.sha1) - 1);
-        v->asset_index.size = (long)ai.value("size").toDouble(0);
-        v->asset_index.total_size = (long)ai.value("totalSize").toDouble(0);
+        copy_json_string(ai.value(QLatin1String("id")), v->asset_index.id, sizeof(v->asset_index.id));
+        copy_json_string(ai.value(QLatin1String("url")), v->asset_index.url, sizeof(v->asset_index.url));
+        copy_json_string(ai.value(QLatin1String("sha1")), v->asset_index.sha1, sizeof(v->asset_index.sha1));
+        v->asset_index.size = (long)ai.value(QLatin1String("size")).toDouble(0);
+        v->asset_index.total_size = (long)ai.value(QLatin1String("totalSize")).toDouble(0);
     }
 
-    QJsonObject jv = j.value("javaVersion").toObject();
+    QJsonObject jv = j.value(QLatin1String("javaVersion")).toObject();
     if (!jv.isEmpty()) {
-        v->java_major_version = (int)jv.value("majorVersion").toDouble(0);
-        strncpy(v->java_component, jv.value("component").toString().toUtf8().constData(), sizeof(v->java_component) - 1);
+        v->java_major_version = (int)jv.value(QLatin1String("majorVersion")).toDouble(0);
+        copy_json_string(jv.value(QLatin1String("component")), v->java_component, sizeof(v->java_component));
     }
 
-    QJsonObject dl = j.value("downloads").toObject();
+    QJsonObject dl = j.value(QLatin1String("downloads")).toObject();
     if (!dl.isEmpty()) {
-        QJsonObject client = dl.value("client").toObject();
+        QJsonObject client = dl.value(QLatin1String("client")).toObject();
         if (!client.isEmpty()) {
-            strncpy(v->client_url, client.value("url").toString().toUtf8().constData(), sizeof(v->client_url) - 1);
-            strncpy(v->client_sha1, client.value("sha1").toString().toUtf8().constData(), sizeof(v->client_sha1) - 1);
-            v->client_size = (long)client.value("size").toDouble(0);
+            copy_json_string(client.value(QLatin1String("url")), v->client_url, sizeof(v->client_url));
+            copy_json_string(client.value(QLatin1String("sha1")), v->client_sha1, sizeof(v->client_sha1));
+            v->client_size = (long)client.value(QLatin1String("size")).toDouble(0);
         }
-        QJsonObject server = dl.value("server").toObject();
+        QJsonObject server = dl.value(QLatin1String("server")).toObject();
         if (!server.isEmpty()) {
-            strncpy(v->server_url, server.value("url").toString().toUtf8().constData(), sizeof(v->server_url) - 1);
-            strncpy(v->server_sha1, server.value("sha1").toString().toUtf8().constData(), sizeof(v->server_sha1) - 1);
-            v->server_size = (long)server.value("size").toDouble(0);
+            copy_json_string(server.value(QLatin1String("url")), v->server_url, sizeof(v->server_url));
+            copy_json_string(server.value(QLatin1String("sha1")), v->server_sha1, sizeof(v->server_sha1));
+            v->server_size = (long)server.value(QLatin1String("size")).toDouble(0);
         }
     }
 
-    QJsonObject logcfg = j.value("logging").toObject();
+    QJsonObject logcfg = j.value(QLatin1String("logging")).toObject();
     if (!logcfg.isEmpty()) {
-        QJsonObject lclient = logcfg.value("client").toObject();
+        QJsonObject lclient = logcfg.value(QLatin1String("client")).toObject();
         if (!lclient.isEmpty()) {
-            QJsonObject file = lclient.value("file").toObject();
+            QJsonObject file = lclient.value(QLatin1String("file")).toObject();
             if (!file.isEmpty()) {
-                strncpy(v->logging_client_url, file.value("url").toString().toUtf8().constData(), sizeof(v->logging_client_url) - 1);
-                strncpy(v->logging_client_sha1, file.value("sha1").toString().toUtf8().constData(), sizeof(v->logging_client_sha1) - 1);
+                copy_json_string(file.value(QLatin1String("url")), v->logging_client_url, sizeof(v->logging_client_url));
+                copy_json_string(file.value(QLatin1String("sha1")), v->logging_client_sha1, sizeof(v->logging_client_sha1));
             }
         }
     }
 
-    QJsonArray libs = j.value("libraries").toArray();
-    if (!libs.isEmpty()) {
-        for (int i = 0; i < libs.size(); i++) {
-            QJsonValue lib_val = libs[i];
+    QJsonValue libs_val = j.value(QLatin1String("libraries"));
+    if (libs_val.isArray()) {
+        QJsonArray libs = libs_val.toArray();
+        const int n = libs.size();
+        for (int i = 0; i < n; i++) {
+            QJsonValue lib_val = libs.at(i);
             if (lib_val.isObject())
                 parse_library(v, lib_val.toObject());
         }

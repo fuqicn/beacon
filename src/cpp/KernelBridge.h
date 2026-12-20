@@ -69,6 +69,9 @@ class KernelBridge : public QObject
     // the user dismisses it (main.qml binds the dialog to these properties).
     Q_PROPERTY(bool showChangelog READ showChangelog NOTIFY showChangelogChanged)
     Q_PROPERTY(QString changelogVersion READ changelogVersion NOTIFY showChangelogChanged)
+    // Kernel version: last git commit short-hash of the bundled kernel,
+    // baked in at build time via -DKERNEL_GIT_HASH="...".
+    Q_PROPERTY(QString kernelVersion READ kernelVersion CONSTANT)
 
 public:
     static KernelBridge *instance();
@@ -90,6 +93,13 @@ public:
     SkinManager *skinManager() const { return m_skinManager; }
 
     QString mcDir() const { return m_mcDir; }
+    QString kernelVersion() const {
+#ifdef KERNEL_GIT_HASH_SHORT
+        return QStringLiteral(KERNEL_GIT_HASH_SHORT);
+#else
+        return QStringLiteral("unknown");
+#endif
+    }
     void setMcDir(const QString &dir) { m_mcDir = dir; }
     // Registers the main window so system palette changes (accent colour,
     // light/dark, inactive state) are forwarded to QML.

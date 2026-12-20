@@ -17,6 +17,8 @@
 #include <sstream>
 #include <chrono>
 #include <mutex>
+#include <thread>
+#include <vector>
 
 #include <QtCore/QFile>
 #include <QJsonDocument>
@@ -256,11 +258,47 @@ int mc_download_translate_url(const char *url, char *out, size_t out_size, const
     return mc_download_translate_mojang_url(url, out, out_size, mirror_type);
 }
 
+static void copy_translated(const char *s, char *out, size_t out_size) {
+    if (out_size == 0) return;
+    size_t len = strlen(s);
+    if (len >= out_size) len = out_size - 1;
+    memcpy(out, s, len);
+    out[len] = '\0';
+}
+
+// Replace every occurrence of `from` in `url` with `to`, bounded to out_size.
+static int replace_all_out(const char *url, const char *from, const char *to,
+                           char *out, size_t out_size) {
+    if (!out || out_size == 0) return 0;
+    size_t flen = strlen(from), tlen = strlen(to);
+    size_t pos = 0;
+    const char *p = url;
+    while (*p) {
+        const char *hit = strstr(p, from);
+        if (!hit) {
+            size_t rem = strlen(p);
+            if (pos + rem + 1 > out_size) return 0;
+            memcpy(out + pos, p, rem);
+            pos += rem;
+            break;
+        }
+        size_t seg = (size_t)(hit - p);
+        if (pos + seg + tlen + 1 > out_size) return 0;
+        memcpy(out + pos, p, seg);
+        pos += seg;
+        memcpy(out + pos, to, tlen);
+        pos += tlen;
+        p = hit + flen;
+    }
+    out[pos] = '\0';
+    return 1;
+}
+
 int mc_download_translate_mojang_url(const char *url, char *mirror, size_t mirror_size, const char *mirror_type) {
     if (!url || !mirror || mirror_size == 0) return 0;
     // Default mirror type
     if (!mirror_type || strcmp(mirror_type, "mojang") == 0 || strcmp(mirror_type, "auto") == 0) {
-        strncpy(mirror, url, mirror_size - 1);
+        copy_translated(url, mirror, mirror_size);
         return 1;
     }
     // Check loaded configs first
@@ -269,7 +307,7 @@ int mc_download_translate_mojang_url(const char *url, char *mirror, size_t mirro
         return apply_mirror_entry(entry, url, mirror, mirror_size);
     // Fall back to custom URL passthrough
     if (strncmp(mirror_type, "http", 4) == 0) {
-        strncpy(mirror, mirror_type, mirror_size - 1);
+        copy_translated(mirror_type, mirror, mirror_size);
         return 1;
     }
 
@@ -305,22 +343,11 @@ int mc_download_translate_mojang_url(const char *url, char *mirror, size_t mirro
     } else if (strcmp(mirror_type, "mcbbs") == 0) {
         if (strstr(url, "libraries.minecraft.net") || strstr(url, "maven.fabricmc.net") ||
             strstr(url, "maven.minecraftforge.net") || strstr(url, "maven.neoforged.net")) {
-            from_domain = ".net";
-            to_domain = "download.mcbbs.net/maven";
             const char *extracted = strstr(url, "://");
             if (extracted) extracted += 3; else extracted = url;
             const char *slash = strchr(extracted, '/');
             if (slash) {
-                char path_only[1024];
-                strncpy(path_only, slash, sizeof(path_only) - 1);
-                char full_url[1024];
-                {
-                    std::ostringstream oss;
-                    oss << "https://download.mcbbs.net/maven" << path_only;
-                    strncpy(full_url, oss.str().c_str(), sizeof(full_url) - 1);
-                    full_url[sizeof(full_url) - 1] = '\0';
-                }
-                strncpy(mirror, full_url, mirror_size - 1);
+                snprintf(mirror, mirror_size, "https://download.mcbbs.net/maven%s", slash);
                 return 1;
             }
             return 0;
@@ -329,16 +356,7 @@ int mc_download_translate_mojang_url(const char *url, char *mirror, size_t mirro
             if (extracted) extracted += 3; else extracted = url;
             const char *slash = strchr(extracted, '/');
             if (slash) {
-                char path_only[1024];
-                strncpy(path_only, slash, sizeof(path_only) - 1);
-                char full_url[1024];
-                {
-                    std::ostringstream oss;
-                    oss << "https://download.mcbbs.net/assets" << path_only;
-                    strncpy(full_url, oss.str().c_str(), sizeof(full_url) - 1);
-                    full_url[sizeof(full_url) - 1] = '\0';
-                }
-                strncpy(mirror, full_url, mirror_size - 1);
+                snprintf(mirror, mirror_size, "https://download.mcbbs.net/assets%s", slash);
                 return 1;
             }
             return 0;
@@ -353,33 +371,26 @@ int mc_download_translate_mojang_url(const char *url, char *mirror, size_t mirro
 
     if (replace_all) {
         // Replace each known Mojang subdomain with the mirror domain
-        struct { const char *from; const char *to; } subs[] = {
-            { "piston-data.mojang.com", to_domain },
-            { "piston-meta.mojang.com", to_domain },
-            { "launcher.mojang.com", to_domain },
-            { "launchermeta.mojang.com", to_domain },
-            { NULL, NULL }
+        static const char *const subs[] = {
+            "piston-data.mojang.com",
+            "piston-meta.mojang.com",
+            "launcher.mojang.com",
+            "launchermeta.mojang.com",
+            nullptr
         };
-        char *cur = mc_strdup(url);
-        if (!cur) return 0;
-        for (int i = 0; subs[i].from; i++) {
-            if (strstr(cur, subs[i].from)) {
-                char *tmp = mc_strreplace(cur, subs[i].from, to_domain);
-                free(cur);
-                cur = tmp;
-                break;
+        for (int i = 0; subs[i]; i++) {
+            if (strstr(url, subs[i])) {
+                if (!replace_all_out(url, subs[i], to_domain, mirror, mirror_size))
+                    copy_translated(url, mirror, mirror_size);
+                return 1;
             }
         }
-        if (!cur) return 0;
-        strncpy(mirror, cur, mirror_size - 1);
-        free(cur);
+        copy_translated(url, mirror, mirror_size);
         return 1;
     }
 
-    char *replaced = mc_strreplace(url, from_domain, to_domain);
-    if (!replaced) return 0;
-    strncpy(mirror, replaced, mirror_size - 1);
-    free(replaced);
+    if (!replace_all_out(url, from_domain, to_domain, mirror, mirror_size))
+        copy_translated(url, mirror, mirror_size);
     return 1;
 }
 
@@ -420,12 +431,35 @@ int mc_mirror_probe(const char *mirror_type, McMirrorProbe *result) {
 }
 
 int mc_mirror_probe_all(McMirrorProbe *results, int max_results) {
-    if (!results) return 0;
-    const char *known_types[] = { "mojang", "bmclapi", "mcimirror", "mcbbs", NULL };
+    if (!results || max_results <= 0) return 0;
+    const char *known_types[] = { "mojang", "bmclapi", "mcimirror", "mcbbs" };
+    const int n = (int)(sizeof(known_types) / sizeof(known_types[0]));
+    if (max_results < n) {
+        int count = 0;
+        for (int i = 0; i < n && count < max_results; i++)
+            if (mc_mirror_probe(known_types[i], &results[count]))
+                count++;
+        return count;
+    }
+
+    // Probe all mirrors concurrently: sequential HEAD requests made "auto"
+    // mode pay the sum of every mirror's timeout/latency, which dominated
+    // command startup and manifest refresh on slow networks.
+    std::vector<McMirrorProbe> tmp((size_t)n);
+    std::vector<int> attempted((size_t)n, 0);
+    std::vector<std::thread> threads;
+    threads.reserve((size_t)n);
+    for (int i = 0; i < n; i++) {
+        threads.emplace_back([&tmp, &attempted, &known_types, i]() {
+            attempted[(size_t)i] = mc_mirror_probe(known_types[i], &tmp[(size_t)i]);
+        });
+    }
+    for (auto &t : threads) t.join();
+
     int count = 0;
-    for (int i = 0; known_types[i] && count < max_results; i++)
-        if (mc_mirror_probe(known_types[i], &results[count]))
-            count++;
+    for (int i = 0; i < n; i++) {
+        if (attempted[(size_t)i]) results[count++] = tmp[(size_t)i];
+    }
     return count;
 }
 

@@ -21,6 +21,10 @@
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
+#include <thread>
+#include <atomic>
+#include <vector>
+#include <algorithm>
 
 // ---- helpers ----
 
@@ -258,7 +262,15 @@ static int search_curseforge_type(const char *query, const char *mc_version,
         r->game_versions = strdup_qstring(p->game_versions);
         r->loaders   = strdup_qstring(p->loaders);
 
-        // Fetch primary file download URL via mc_mod_get_versions
+        count++;
+    }
+
+    // Fetch primary file download URLs concurrently. Each project's fetch is
+    // independent and writes only its own result slot, so the output stays in
+    // the original search order while overlapping network latency.
+    auto fetch_files = [&](int i) {
+        McSearchResult *r = &results[i];
+        McModProject *p = &cf_results[i];
         McModFile files[20];
         int fc = mc_mod_get_versions(p->id, MC_MOD_CURSEFORGE,
                                       mc_version, loader, files, 20);
@@ -276,8 +288,27 @@ static int search_curseforge_type(const char *query, const char *mc_version,
         }
         for (int j = 0; j < fc; j++)
             mc_mod_file_free(&files[j]);
+    };
 
-        count++;
+    unsigned hw = std::thread::hardware_concurrency();
+    size_t nthreads = std::min<size_t>((size_t)cf_count, hw ? std::min<unsigned>(hw, 8) : 4);
+    if (nthreads < 1) nthreads = 1;
+    if (nthreads == 1) {
+        for (int i = 0; i < cf_count; i++) fetch_files(i);
+    } else {
+        std::atomic<int> next_idx{0};
+        std::vector<std::thread> workers;
+        workers.reserve(nthreads);
+        for (size_t t = 0; t < nthreads; t++) {
+            workers.emplace_back([&]() {
+                for (;;) {
+                    int i = next_idx.fetch_add(1);
+                    if (i >= cf_count) break;
+                    fetch_files(i);
+                }
+            });
+        }
+        for (auto &w : workers) w.join();
     }
 
     for (int i = 0; i < cf_count; i++)

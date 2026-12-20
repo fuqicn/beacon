@@ -406,7 +406,8 @@ Image {
                      text: {
                          if (!kernel.versionManager.latestRelease) return ""
                          var parts = [I18n.tr("download.latestRelease") + ": " + kernel.versionManager.latestRelease]
-                         if (kernel.versionManager.latestSnapshot)
+                         if (kernel.versionManager.latestSnapshot
+                                 && kernel.versionManager.latestSnapshot !== kernel.versionManager.latestRelease)
                              parts.push(I18n.tr("download.latestSnapshot") + ": " + kernel.versionManager.latestSnapshot)
                          return parts.join("  ·  ")
                      }

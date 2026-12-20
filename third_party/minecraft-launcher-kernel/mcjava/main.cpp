@@ -5,7 +5,8 @@
  *
  * SPDX-License-Identifier: MIT
  */
-#include <mcbase.h>
+#include <mc_i18n.h>
+#include <mc_log.h>
 #include "private/include/mc_java.h"
 #include <cstring>
 #include <cstdio>

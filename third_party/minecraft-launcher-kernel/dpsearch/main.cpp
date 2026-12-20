@@ -12,6 +12,10 @@
 #include <cstdlib>
 #include <cstdio>
 #include <string>
+#include <thread>
+#include <atomic>
+#include <vector>
+#include <algorithm>
 
 static void print_help(void) {
     mc_console_printf("dpsearch - %s\n", mc_i18n("dpsearch_desc"));
@@ -108,6 +112,45 @@ int main(int argc, char **argv) {
     mc_console_printf("%-28s %-48s %-12s %s\n",
                       "----", "----", "----", "----------------------");
 
+    {
+        unsigned hw = std::thread::hardware_concurrency();
+        size_t nthreads = std::min<size_t>((size_t)count,
+            hw ? std::min<unsigned>(hw, 8) : 4);
+        if (nthreads < 1) nthreads = 1;
+        auto prefetch_files = [&](int idx) {
+            McSearchResult *r = &results[idx];
+            if (!(r->source && strcmp(r->source, "Modrinth") == 0)) return;
+            McSearchFile files[5];
+            int fc = mc_search_get_files(r->id, mc_version, loader, files, 5);
+            for (int j = 0; j < fc; j++) {
+                if (files[j].download_url && files[j].download_url[0]) {
+                    free(r->download_url);
+                    r->download_url = strdup(files[j].download_url);
+                    if (!r->size) r->size = files[j].size;
+                    break;
+                }
+            }
+            mc_search_files_free(files, fc);
+        };
+        if (nthreads == 1) {
+            for (int i = 0; i < count; i++) prefetch_files(i);
+        } else {
+            std::atomic<int> next_idx{0};
+            std::vector<std::thread> workers;
+            workers.reserve(nthreads);
+            for (size_t t = 0; t < nthreads; t++) {
+                workers.emplace_back([&]() {
+                    for (;;) {
+                        int i = next_idx.fetch_add(1);
+                        if (i >= count) break;
+                        prefetch_files(i);
+                    }
+                });
+            }
+            for (auto &w : workers) w.join();
+        }
+    }
+
     for (int i = 0; i < count; i++) {
         McSearchResult *r = &results[i];
         mc_console_printf("%-28s %-48s %-12ld %s [%s]\n",
@@ -116,25 +159,6 @@ int main(int argc, char **argv) {
                           r->download_count,
                           r->game_versions ? r->game_versions : "",
                           r->source ? r->source : "");
-
-        // Resolve accurate download URL via the files API (Modrinth search
-        // hits carry only latest_version; real file metadata is in /version).
-        if (r->source && strcmp(r->source, "Modrinth") == 0) {
-            McSearchFile files[5];
-            int fc = mc_search_get_files(r->id, mc_version, loader,
-                                         files, 5);
-            for (int j = 0; j < fc; j++) {
-                if (files[j].download_url && files[j].download_url[0]) {
-                    // Always replace the best-effort CDN path with the real URL
-                    free(r->download_url);
-                    r->download_url = strdup(files[j].download_url);
-                    if (!r->size)
-                        r->size = files[j].size;
-                    break;
-                }
-            }
-            mc_search_files_free(files, fc);
-        }
 
         if (r->download_url && r->download_url[0])
             mc_console_printf("  DL: %s\n", r->download_url);

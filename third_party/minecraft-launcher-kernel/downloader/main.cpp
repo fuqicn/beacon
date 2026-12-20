@@ -53,9 +53,12 @@ static void probe_and_select_mirror(const char **mirror_type) {
         mc_info("  %s: %s (%.0f ms)", probes[i].mirror_type, status, probes[i].latency_ms);
     }
     const char *best = mc_mirror_select_best(probes, n);
-    if (strcmp(best, *mirror_type) != 0) {
-        mc_info("Auto-selected mirror: %s", best);
-        *mirror_type = best;
+    if (best && strcmp(best, *mirror_type) != 0) {
+        static char selected[64];
+        strncpy(selected, best, sizeof(selected) - 1);
+        selected[sizeof(selected) - 1] = '\0';
+        mc_info("Auto-selected mirror: %s", selected);
+        *mirror_type = selected;
     }
 }
 
@@ -154,6 +157,7 @@ struct WorkItem {
     std::string expected_sha1;
     long expected_size = 0;
     int success = 0;
+    bool skip_translate = false;
 };
 
 static long g_timeout_ms = 120000;
@@ -218,9 +222,13 @@ static void run_works(DownloadPool &pool, std::vector<WorkItem> &works, const ch
     long long grand_total = 0;
     for (int i = 0; i < total; i++) {
         auto &w = works[i];
-        char buf[2048];
-        translate_url(w.url.c_str(), buf, sizeof(buf));
-        url_strs[i] = buf;
+        if (w.skip_translate) {
+            url_strs[i] = w.url;
+        } else {
+            char buf[2048];
+            translate_url(w.url.c_str(), buf, sizeof(buf));
+            url_strs[i] = buf;
+        }
         urls[i] = url_strs[i].c_str();
         paths[i] = w.output_path.c_str();
         sha1s[i] = w.expected_sha1.empty() ? nullptr : w.expected_sha1.c_str();
@@ -251,27 +259,52 @@ static void run_works(DownloadPool &pool, std::vector<WorkItem> &works, const ch
                                    sizes.data(), total, g_timeout_ms, results.data(),
                                    on_file_done, bp.get());
 
-    // Retry failed files with fallback URL (if available)
+    // Automatically retry remaining failures in parallel (up to 3 rounds) so
+    // transient disconnects/stalls self-heal without manual stop+resume.
+    const int MAX_RETRY_ROUNDS = 3;
+    std::vector<int> remaining;
+    remaining.reserve((size_t)(total - ok));
     for (int i = 0; i < total; i++) {
+        if (results[i]) works[i].success = 1;
+        else remaining.push_back(i);
+    }
+
+    for (int round = 1; round <= MAX_RETRY_ROUNDS && !remaining.empty(); round++) {
+        int rcount = static_cast<int>(remaining.size());
+        std::vector<const char*> retry_urls((size_t)rcount);
+        std::vector<const char*> retry_paths((size_t)rcount);
+        std::vector<const char*> retry_sha1s((size_t)rcount);
+        std::vector<long> retry_sizes((size_t)rcount);
+        for (int k = 0; k < rcount; k++) {
+            int i = remaining[k];
+            auto &w = works[i];
+            retry_urls[k] = !w.fallback_url.empty() ? w.fallback_url.c_str() : urls[i];
+            retry_paths[k] = w.output_path.c_str();
+            retry_sha1s[k] = w.expected_sha1.empty() ? nullptr : w.expected_sha1.c_str();
+            retry_sizes[k] = w.expected_size;
+        }
+        mc_info("[%s] %d failed, retrying in parallel (round %d/%d)...",
+                label, rcount, round, MAX_RETRY_ROUNDS);
+        std::vector<int> retry_results((size_t)rcount, 0);
+        mc_qt_download_batch(retry_urls.data(), retry_paths.data(), retry_sha1s.data(),
+                             retry_sizes.data(), rcount, g_timeout_ms, retry_results.data(),
+                             on_file_done, bp.get());
+        std::vector<int> next_remaining;
+        for (int k = 0; k < rcount; k++) {
+            int i = remaining[k];
+            if (retry_results[k]) works[i].success = 1;
+            else next_remaining.push_back(i);
+        }
+        remaining.swap(next_remaining);
+    }
+
+    for (int i : remaining) {
         auto &w = works[i];
+        w.success = 0;
         const char *fname = strrchr(w.output_path.c_str(), '/');
         if (!fname) fname = strrchr(w.output_path.c_str(), '\\');
         if (fname) fname++; else fname = w.output_path.c_str();
-
-        if (results[i]) {
-            w.success = 1;
-        } else if (!w.fallback_url.empty()) {
-            mc_info("[%s] %s: retrying fallback...", label, fname);
-            w.success = mc_qt_download_file(w.fallback_url.c_str(),
-                w.output_path.c_str(),
-                w.expected_sha1.empty() ? nullptr : w.expected_sha1.c_str(),
-                w.expected_size, g_timeout_ms);
-            if (!w.success)
-                mc_warn("[%s] %s: %s", label, fname, mc_i18n("download_failed"));
-        } else {
-            w.success = 0;
-            mc_warn("[%s] %s: %s", label, fname, mc_i18n("download_failed"));
-        }
+        mc_warn("[%s] %s: %s", label, fname, mc_i18n("download_failed"));
     }
 }
 
@@ -780,6 +813,12 @@ static int cmd_java_download(int major_version, const char *mc_dir, int threads)
     mc_path_join(mc_dir, "java-runtime", base_dir, sizeof(base_dir));
     mc_path_mkdir_p(base_dir);
 
+    bool use_mirror = (g_mirror && strcmp(g_mirror, "mojang") != 0 &&
+                       mc_java_last_manifest_used_mirror() != 0);
+    if (g_mirror && strcmp(g_mirror, "mojang") != 0 && !use_mirror) {
+        mc_info("Java runtime: mirror '%s' unavailable for package manifest, downloading files directly from Mojang", g_mirror);
+    }
+
     std::vector<WorkItem> works;
     for (int i = 0; i < files.count; i++) {
         McJavaFile *f = &files.files[i];
@@ -793,13 +832,19 @@ static int cmd_java_download(int major_version, const char *mc_dir, int threads)
 
         char final_url[2048];
         strncpy(final_url, f->url, sizeof(final_url) - 1);
+        final_url[sizeof(final_url) - 1] = '\0';
         char translated[2048];
-        if (g_mirror && strcmp(g_mirror, "mojang") != 0 &&
-            mc_download_translate_mojang_url(f->url, translated, sizeof(translated), g_mirror))
+        if (use_mirror &&
+            mc_download_translate_mojang_url(f->url, translated, sizeof(translated), g_mirror)) {
             strncpy(final_url, translated, sizeof(final_url) - 1);
+            final_url[sizeof(final_url) - 1] = '\0';
+        }
 
         WorkItem w;
         w.url = final_url;
+        if (use_mirror && strcmp(final_url, f->url) != 0)
+            w.fallback_url = f->url;
+        w.skip_translate = true;
         w.output_path = full_path;
         w.expected_sha1 = f->sha1;
         w.expected_size = f->size;
@@ -882,7 +927,7 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "help") == 0 || strcmp(argv[1], "--help") == 0) { print_help(); return 0; }
 
     const char *output_dir = ".";
-    const char *mirror_type = "bmclapi";
+    const char *mirror_type = "auto";
     const char *platform_opt = nullptr;
     int thread_count = 16;
     bool threads_set = false;

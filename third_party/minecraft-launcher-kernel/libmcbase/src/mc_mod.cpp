@@ -343,9 +343,10 @@ static McHttpResponse *cf_http_get(const char *url, const char *api_key) {
     mc_http_init(&client);
     mc_http_set_timeout(&client, 15000);
     char *api_hdr = (char *)malloc(strlen(api_key) + 16);
+    if (!api_hdr) return nullptr;
     char *hdrs[2];
     int hdr_cnt = 1;
-    snprintf(api_hdr, 16, "x-api-key: %s", api_key);
+    snprintf(api_hdr, strlen(api_key) + 16, "x-api-key: %s", api_key);
     hdrs[0] = api_hdr;
     McHttpResponse *resp = mc_http_get_with_headers(&client, url, (const char**)hdrs, hdr_cnt);
     free(api_hdr);

@@ -238,10 +238,12 @@ target_compile_definitions(Beacon PRIVATE
 )
 
 # Baked-in kernel version: the full git commit hash of the bundled kernel,
-# written to kernel_version.txt inside the kernel directory at clone time.
+# written to kernel_version inside the kernel directory at clone time.
 # Shown in Settings → About.  Falls back to "unknown" when the file is absent
 # (e.g. an old checkout that predates this mechanism).
-set(_KERNEL_VER_FILE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/minecraft-launcher-kernel/kernel_version.txt")
+# NOTE: the kernel ships a .gitignore ignoring *.txt, so the marker file must
+# NOT use a .txt extension or it gets silently dropped from commits and CI.
+set(_KERNEL_VER_FILE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/minecraft-launcher-kernel/kernel_version")
 if(EXISTS "${_KERNEL_VER_FILE}")
     file(READ "${_KERNEL_VER_FILE}" _KERNEL_GIT_HASH)
     string(STRIP "${_KERNEL_GIT_HASH}" _KERNEL_GIT_HASH)
@@ -254,7 +256,7 @@ if(EXISTS "${_KERNEL_VER_FILE}")
     )
     message(STATUS "Beacon: kernel version = ${_KERNEL_GIT_HASH_SHORT}")
 else()
-    message(WARNING "Beacon: kernel_version.txt not found; kernel version will show as 'unknown'")
+    message(WARNING "Beacon: kernel_version not found; kernel version will show as 'unknown'")
 endif()
 
 # Copy mirrors.json to build directory (only when present; CI runners may not have it)

@@ -48,6 +48,10 @@ static FILE *open_utf8(const char *path, const char *mode) {
     if (wpath != stack_path) free(wpath);
     return f;
 }
+#else
+static FILE *open_utf8(const char *path, const char *mode) {
+    return fopen(path, mode);
+}
 #endif
 
 #define ZIP_LOCAL_SIG      0x04034b50

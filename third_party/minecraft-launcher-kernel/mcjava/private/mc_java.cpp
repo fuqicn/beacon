@@ -101,13 +101,11 @@ static bool path_has_java_hint(const QString &path) {
 static int scan_path_env(std::vector<std::string> &results) {
     const QString path = qEnvironmentVariable("PATH");
     if (path.isEmpty()) return (int)results.size();
-    const QString java_name = QStringLiteral(
 #if defined(Q_OS_WIN)
-        "java.exe"
+    const QString java_name = QStringLiteral("java.exe");
 #else
-        "java"
+    const QString java_name = QStringLiteral("java");
 #endif
-    );
     const QStringList dirs = path.split(QDir::listSeparator(), Qt::SkipEmptyParts);
     for (QString dir : dirs) {
         while (!dir.isEmpty() &&
@@ -145,13 +143,11 @@ static int scan_directory(const char *root, int max_depth, std::vector<std::stri
     if (rootw.isEmpty() || !QFileInfo(rootw).isDir())
         return (int)results.size();
 
-    const QString java_rel = QStringLiteral(
 #if defined(Q_OS_WIN)
-        "bin/java.exe"
+    const QString java_rel = QStringLiteral("bin/java.exe");
 #else
-        "bin/java"
+    const QString java_rel = QStringLiteral("bin/java");
 #endif
-    );
 
     unsigned hw = std::thread::hardware_concurrency();
     size_t max_threads = hw ? std::min<size_t>((size_t)hw, 8) : 4;
@@ -275,13 +271,11 @@ static int parse_java_version(const char *java_path, McJavaRuntime *rt) {
     strncpy(rt->path, java_path, sizeof(rt->path) - 1);
 
     const QString jp = QString::fromUtf8(java_path);
-    const QString javac_name = QStringLiteral(
 #if defined(Q_OS_WIN)
-        "javac.exe"
+    const QString javac_name = QStringLiteral("javac.exe");
 #else
-        "javac"
+    const QString javac_name = QStringLiteral("javac");
 #endif
-    );
     const QString javac_path = join_path(QFileInfo(jp).absolutePath(), javac_name);
     rt->is_jdk = QFileInfo::exists(javac_path) ? 1 : 0;
 
